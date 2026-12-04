@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Google Privacy & YouTube Enhancement Suite
 // @namespace    privacy-yt-suite
-// @description  Google anti-tracking (/url, /goto-aware) + Endless scroll + Search blocklist + YouTube: search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, autoplay off, old UI, focus mode, grid, region setter
-// @version      3.7.0
+// @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube: search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, autoplay off, old UI, focus mode, grid, region setter
+// @version      4.1.0
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=YouTube.com
 // @license      MIT
 // @run-at       document-start
@@ -215,7 +215,7 @@
 // ==/UserScript==
 
 /*
- * Google Privacy & YouTube Enhancement Suite v3.7.0
+ * Google Privacy & YouTube Enhancement Suite v4.1.0
  *
  *  MODULE 1  Google Anti-Track (+ outbound tracking-param stripping)
  *  MODULE 2  YouTube Old Style UI            MODULE 8  Productivity (speed/theater/fullscreen)
@@ -227,6 +227,58 @@
  *  MODULE 14 SponsorBlock skipper (privacy-preserving hash-prefix lookups)
  *  FEATURE   Search-only home, grid, hover-preview blocker + pause, autoplay-next off,
  *            search-shelf cleanup, reduce animations, settings panel (Alt+S / Ctrl+?)
+ *
+ * v4.1.0  (built on 3.7.0; includes the bug fixes of the repo's 4.0.0 but none of its extra features)
+ *  FIXED, serious
+ *  - 3.7.0 had been pasted through a markdown renderer: 'www.youtube.com' / 'www.google.com' became
+ *    '[www.youtube.com](https://www.youtube.com)' in 5 places. Result: the old-UI module never ran, and
+ *    google.com/url (on ccTLD Google) + youtube.com/redirect links were not cleaned.
+ *  - "Still watching?" handling hid AND auto-clicked every confirm dialog, i.e. it confirmed
+ *    Unsubscribe / Delete prompts by itself. Now: an activity pulse prevents the prompt, and only a
+ *    prompt that opened while you were idle, paused the video and has no Cancel button is answered.
+ *  - Nag removal deleted YouTube's whole <ytd-popup-container> (every later menu/dialog broke) and
+ *    removed the backdrop of ANY modal (Share, Report...) while restarting a video you had paused.
+ *    Now only the anti-adblock / Premium dialog and its backdrop go.
+ *  - Ads: a leftover survey/countdown node made the script seek the REAL video to its end at 16x,
+ *    muted. Now it only presses a visible skip button. After an ad your speed, mute state and
+ *    volume come back (3.7.0 restored 1x and left the video muted at volume 0).
+ *  - Crash at true document-start (no <html> yet: Violentmonkey/Firefox, "instant" injection).
+ *  - Ran inside every Google/YouTube iframe: a gear over reCAPTCHA widgets, a second copy in live
+ *    chat, embedded players reloaded by the region setter. Now top window only, except YouTube
+ *    /embed/ players (ad skipping + SponsorBlock).
+ *  - Gear built with innerHTML threw every 300 ms under Trusted Types (Gmail, Docs). Built with DOM
+ *    calls now, and shown on Google Search only (it covered Gmail/Maps/Drive controls); Alt+S works
+ *    everywhere.
+ *  FIXED
+ *  - /shorts/ID?feature=share became /watch?v=ID?feature=share. Shorts links are also caught on click.
+ *  - YouTube Music: no search-home takeover (it sent searches to a non-existent /results page),
+ *    no forced default speed / theater / fullscreen.
+ *  - Papyrus only on Google Search/News and YouTube (its 18px body broke Gmail/Docs), never on
+ *    icon-font glyphs (icons turned into words).
+ *  - Shortcuts work with macOS Option and AZERTY (KeyboardEvent.code); the bad
+ *    "::backdrop #pyt-gear-btn" selector that voided the fullscreen rule is gone.
+ *  - Blocklist counter counts unique domains (the preset has 6, it always said 5); URLs typed with
+ *    https:// or a path are accepted.
+ *  - Endless scroll: off on Images, AI Mode, Shopping... (only plain result lists), continues from
+ *    the current page (start=20 -> 30, not 10), stops at the last page or a CAPTCHA, max 10 pages.
+ *  - Search URL cleaner leaves AI Mode (udm=50) alone.
+ *  - Grid: choosing 3 columns showed 4 on 1201-1600 px screens.
+ *  - SponsorBlock: categories sent in random order (Simple Sponsor Skipper); segments submitted for
+ *    a different video length are ignored (they point at the wrong moments).
+ *  - Old-UI module: experiment flags merged once per mutation batch (was once per added node), player
+ *    flags applied once yt.config_ exists (they never were); dropped the dead "Explore/Trending" guide
+ *    entry (YouTube retired Trending in 2025, and it overwrote whatever the 2nd guide entry was).
+ *  - Default speed goes through the player API, so YouTube's speed menu agrees.
+ *  NEW
+ *  - Google's encrypted /goto?url=CAES... result links are resolved locally from Google's own page
+ *    data (Don't Track Me Google 4.30 technique: window.W_jd, data-lpage). No network request.
+ *    The blocklist uses the same resolver before falling back to the visible domain.
+ *  - Search-only home: quick links (Subscriptions, History, Watch later, Playlists, You) and a video
+ *    left playing in the miniplayer is paused (the feed is hidden, not unloaded).
+ *  - "Autoplay Next Off" also pauses channel trailers and the membership-offer video when they start
+ *    by themselves (idea: lumynou5); one you start with a click/key on that player keeps playing.
+ *  - More ad / Shorts selectors from youtube-classic (Premium family banner, promoted shelves, Shorts
+ *    shelves and guide entries).
  *
  * v3.7.0
  *  - REMOVED: Age Restriction Bypass (module 5) - it depended on third-party proxies and no longer worked.
@@ -242,8 +294,8 @@
  *         "sneaky recommendation" shelves hidden + optional reduced animations (idea: youtube-classic).
  *  - IMPROVED: one rAF-batched MutationObserver (idea: Linkify++ buffered queue).
  *
- * Known limit: Google now returns random encrypted /goto links for normal results; the real URL can
- * only be recovered with GM_xmlhttpRequest (Tampermonkey), which this @grant none script cannot use.
+ * Known limit: a /goto link whose target is not in Google's page data (some News / "Latest posts"
+ * results) stays a /goto link; the blocklist then falls back to the visible domain (<cite>).
  */
 
 (() => {
@@ -259,11 +311,29 @@ const ENV = Object.freeze({
     hostname: location.hostname,
     isYouTube: /(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$/.test(location.hostname),
     isGoogleDomain: /\.google\.[a-z.]+$/.test(location.hostname) || location.hostname === 'news.google.com',
-    isYouTubeDesktop: location.hostname === '[www.youtube.com](https://www.youtube.com)',
+    isYouTubeDesktop: location.hostname === 'www.youtube.com',
     isYouTubeMobile: location.hostname === 'm.youtube.com',
     isYouTubeMusic: location.hostname === 'music.youtube.com',
     isGoogleSearch: /^(www\.)?google\.[a-z.]+$/.test(location.hostname),
+    isGoogleNews: location.hostname === 'news.google.com',
 });
+const SUITE_VERSION = '4.1.0';
+
+// ============================================================
+// SHARED: Frame guard
+// The @match list also matches Google/YouTube iframes inside other pages: reCAPTCHA, the
+// account/apps widgets (ogs.google.com), YouTube live chat. Nobody reads those as pages, and
+// a gear, Papyrus or a region reload inside them only breaks them. Embedded YouTube players
+// are the exception: they keep ad skipping + SponsorBlock. (@noframes would drop those too.)
+// ============================================================
+const IN_FRAME = (function () { try { return window.top !== window.self; } catch (e) { return true; } })();
+const IS_YT_EMBED = ENV.isYouTube && /^\/embed\//.test(location.pathname);
+if (IN_FRAME && !IS_YT_EMBED) return;
+
+function _isGoogleSearchPath() {
+    const p = location.pathname;
+    return p === '/' || p === '/search' || p === '/webhp';
+}
 
 // ============================================================
 // SHARED: Settings store (localStorage)
@@ -323,7 +393,153 @@ const _idle = typeof requestIdleCallback === 'function' ? requestIdleCallback : 
 function _safeRun(label, fn) {
     try { fn(); } catch (e) { console.error('[PrivacySuite] ' + label + ' error:', e); }
 }
-function _appendToHead(el) { (document.head || document.documentElement).appendChild(el); }
+// At @run-at document-start the document may not have <html> yet (Violentmonkey/Firefox,
+// Tampermonkey "instant" injection). 3.x appended blindly there, and the TypeError killed the
+// whole script. Queue the work and run it the moment the root element is inserted. A
+// MutationObserver fires as a microtask, i.e. before the page's first <script> runs.
+const _rootQueue = [];
+let _rootWatch = null;
+function _whenRoot(fn) {
+    if (document.documentElement) { fn(); return; }
+    _rootQueue.push(fn);
+    if (_rootWatch) return;
+    _rootWatch = new MutationObserver(function () {
+        if (!document.documentElement) return;
+        _rootWatch.disconnect(); _rootWatch = null;
+        while (_rootQueue.length) { try { _rootQueue.shift()(); } catch (e) { console.error('[PrivacySuite] deferred init error:', e); } }
+    });
+    _rootWatch.observe(document, { childList: true });
+}
+function _appendToHead(el) { _whenRoot(function () { (document.head || document.documentElement).appendChild(el); }); }
+function _setRootClass(name, on) { _whenRoot(function () { document.documentElement.classList.toggle(name, !!on); }); }
+function _visible(el) { return !!(el && el.isConnected && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)); }
+
+// Shortcut matcher that survives keyboard layouts: macOS Option+S types "ß", AZERTY Alt+1 types
+// "&". Honour e.key when it is a plain letter/digit, else fall back to the physical key (e.code).
+function _keyIs(e, ch) {
+    const k = (e.key || '').toLowerCase();
+    if (/^[a-z0-9]$/.test(k)) return k === ch;
+    return e.code === 'Key' + ch.toUpperCase() || e.code === 'Digit' + ch || e.code === 'Numpad' + ch;
+}
+
+
+// ============================================================
+// SHARED: Search blocklist parsing (settings counter + Module 12)
+// ============================================================
+const BLOCK_PRESETS = { socialMedia: ['facebook.com', 'instagram.com', 'youtube.com', 'tiktok.com', 'x.com', 'twitter.com'] };
+
+// Accepts "example.com", "www.example.com", "https://example.com/path", "*://*.example.com/*".
+function normalizeBlockedDomain(line) {
+    const d = String(line || '').trim().toLowerCase()
+        .replace(/^[a-z*][a-z0-9+.*-]*:\/\//, '')   // scheme, also uBlacklist's "*://"
+        .replace(/^\/\//, '')
+        .replace(/^\*\.?/, '')                     // "*." wildcard
+        .replace(/[\/?#].*$/, '')                  // path, query, hash
+        .replace(/:\d+$/, '')                      // port
+        .replace(/^www\./, '');
+    return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d) ? d : '';
+}
+
+// Unique domains, so the counter in the panel and the filter agree.
+function buildBlocklist(text, usePreset) {
+    const seen = new Set();
+    String(text || '').split('\n').forEach(function (l) { const d = normalizeBlockedDomain(l); if (d) seen.add(d); });
+    if (usePreset) BLOCK_PRESETS.socialMedia.forEach(function (d) { seen.add(d); });
+    return Array.from(seen);
+}
+
+
+// ============================================================
+// SHARED: Google redirect / tracking-link decoder (Module 1 + Module 12)
+// NOTE: stringified into the page context by setupAggresiveUglyLinkPreventer(), so it must stay
+// self-contained: no outside variables, plain ES2017.
+// ============================================================
+function getRealLinkFromGoogleUrl(a) {
+    if (a.protocol !== 'https:' && a.protocol !== 'http:') return;
+    var url, hn = a.hostname, pn = a.pathname;
+    var googleHost = hn === location.hostname || hn === 'www.google.com';
+    if (googleHost && (pn === '/url' || pn === '/local_url' || pn === '/searchurl/rr.html' || pn === '/linkredirect')) {
+        url = /[?&](?:q|url|dest)=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]);
+        url = /[?&](?:q|url)=((?:%2[Ff]|\/)[^&]+)/.exec(a.search); if (url) return a.origin + decodeURIComponent(url[1]);
+        url = /[#&]url=(https?[:%][^&]+)/.exec(a.hash); if (url) return decodeURIComponent(url[1]);
+    }
+    // Google's encrypted result links (2026): /goto?url=CAES..., which becomes /url?...&url=CAES...
+    // after a click. The token cannot be decrypted, but the page keeps each result's real URL in its
+    // own data. Technique from Don't Track Me Google 4.30 (Rob--W, issue #67).
+    if (googleHost) {
+        var gotoUrl = null;
+        if (pn === '/goto') gotoUrl = pn + a.search;
+        else if (pn === '/url') { var gm = /[?&](url=CAES[^&#]+)/.exec(a.search); if (gm) gotoUrl = '/goto?' + gm[1]; }
+        if (gotoUrl) { try { url = resolveGoto(gotoUrl); if (url) return url; } catch (e) {} }
+    }
+    if (hn === 'googleweblight.com' && pn === '/fp') { url = /[?&]u=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
+    if (hn === 'news.google.com' && (pn.startsWith('/articles/') || pn.startsWith('/read/') || pn.startsWith('/rss/articles/'))) {
+        var parts = pn.split('/'); var articleId = parts[parts.length - 1];
+        if (articleId) {
+            try {
+                var b64 = articleId.replace(/-/g, '+').replace(/_/g, '/'); while (b64.length % 4) b64 += '=';
+                var decoded = atob(b64); var idx = decoded.indexOf('\x68\x74\x74\x70'); if (idx !== -1) {
+                    var u = ''; for (var i = idx; i < decoded.length; i++) { var code = decoded.charCodeAt(i); if (code < 32 || code > 126) break; u += decoded[i]; }
+                    if (u.startsWith('http://') || u.startsWith('https://')) return u;
+                }
+            } catch (e) {}
+        }
+    }
+    if ((hn === 'www.youtube.com' || hn === 'youtube.com' || hn === 'm.youtube.com') && pn === '/redirect') { url = /[?&]q=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
+    if (googleHost && pn === '/imgres') { url = /[?&]imgrefurl=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); url = /[?&]imgurl=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
+    if (googleHost && pn.startsWith('/amp/s/')) { var ampUrl = pn.substring('/amp/s/'.length); if (ampUrl) return 'https://' + ampUrl + a.search + a.hash; }
+    if (hn === 'scholar.google.com' && pn === '/scholar_url') { url = /[?&]url=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
+    if (hn === 'translate.google.com' && pn === '/translate') { url = /[?&]u=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
+
+    function resolveGoto(gotoUrl) {
+        function isReal(v) {
+            if (typeof v !== 'string' || v.slice(0, 4) !== 'http') return false;
+            try {
+                var t = new URL(v);
+                if (t.protocol !== 'https:' && t.protocol !== 'http:') return false;
+                // A Google target is suspicious: /goto again, the homepage or a search page is not the result.
+                if (t.hostname === location.hostname || t.hostname === 'www.google.com') return t.pathname !== '/goto' && t.pathname !== '/' && t.pathname !== '/search';
+                return true;
+            } catch (e) { return false; }
+        }
+        // Result record layout (array of 33): [17] = the /goto URL; real URL at [32][3][0] (web result),
+        // [32][2][5][1] (image result) or [32][11][7] (video / short video result).
+        function fromRecord(r) {
+            if (!r || r[17] !== gotoUrl) return null;
+            var x = r[32], c;
+            if (!x) return null;
+            c = x[3] && x[3][0]; if (isReal(c)) return c;
+            c = x[2] && x[2][5] && x[2][5][1]; if (isReal(c)) return c;
+            c = x[11] && x[11][7]; if (isReal(c)) return c;
+            return null;
+        }
+        var store = window.W_jd, found = null;
+        if (store && typeof store === 'object') {
+            var vals = Object.values(store);
+            for (var i = 0; i < vals.length && !found; i++) {
+                var v = vals[i];
+                if (!Array.isArray(v)) continue;
+                try { found = fromRecord(v); } catch (e) {}
+                // Later on, a record lives inside an object stored under a Symbol key of an empty array
+                // ([][Symbol()].Cr, .Ar ...). The property name is random, so enumerate the values.
+                var syms = found ? [] : Object.getOwnPropertySymbols(v);
+                for (var j = 0; j < syms.length && !found; j++) {
+                    var o = v[syms[j]];
+                    if (!o || typeof o !== 'object' || Array.isArray(o)) continue;
+                    var inner = Object.values(o);
+                    for (var k = 0; k < inner.length && !found; k++) {
+                        if (Array.isArray(inner[k])) { try { found = fromRecord(inner[k]); } catch (e) {} }
+                    }
+                }
+            }
+        }
+        if (found) return found;
+        // Image results carry the landing page on an ancestor: div[data-docid][data-lpage].
+        var holder = a.closest ? a.closest('[data-lpage]') : null;
+        var lp = holder ? holder.getAttribute('data-lpage') : null;
+        return isReal(lp) ? lp : null;
+    }
+}
 
 // ============================================================
 // SHARED: one MutationObserver for everybody
@@ -373,7 +589,7 @@ _globalStyleEl.textContent = `
 #pyt-gear-btn:hover { background: rgba(255,68,68,0.92); transform: rotate(90deg) scale(1.08); box-shadow: 0 4px 20px rgba(255,68,68,0.4); opacity: 1; }
 #pyt-gear-btn svg { width: 22px; height: 22px; fill: #ccc; transition: fill .2s; }
 #pyt-gear-btn:hover svg { fill: #fff; }
-:fullscreen #pyt-gear-btn, ::backdrop #pyt-gear-btn, .ytp-fullscreen #pyt-gear-btn { display: none !important; }
+:fullscreen #pyt-gear-btn, .ytp-fullscreen #pyt-gear-btn { display: none !important; }
 
 #pyt-settings-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 2147483647; display: none; justify-content: center; align-items: center; font-family: 'Roboto', Arial, sans-serif; }
 #pyt-settings-overlay.active { display: flex; }
@@ -426,44 +642,43 @@ html[dark] .pyt-home-search-input { color: var(--yt-spec-text-primary, #f1f1f1);
 .pyt-home-search-input::placeholder { color: var(--yt-spec-text-secondary, #606060); }
 .pyt-home-search-btn { background: #065fd4; color: #fff; border: none; border-radius: 40px; padding: 12px 24px; font-size: 16px; font-weight: 500; cursor: pointer; font-family: inherit; }
 .pyt-home-search-btn:hover { background: #0356b8; }
+/* the feed, masthead and guide are hidden on the search-only home, so offer the usual exits */
+.pyt-home-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }
+.pyt-home-links a { padding: 7px 14px; border-radius: 18px; font-size: 14px; text-decoration: none; font-family: Roboto, Arial, sans-serif; color: var(--yt-spec-text-primary, #0f0f0f); background: var(--yt-spec-badge-chip-background, #f2f2f2); }
+html[dark] .pyt-home-links a { color: var(--yt-spec-text-primary, #f1f1f1); background: var(--yt-spec-badge-chip-background, #272727); }
+.pyt-home-links a:hover { background: var(--yt-spec-10-percent-layer, #e5e5e5); }
 `;
 _appendToHead(_globalStyleEl);
 
 // --- Papyrus font ---
+// Only where you read text: Google Search/News and YouTube. On Gmail, Docs, Maps... the forced
+// 18px body broke the layouts. Icon fonts (Material Icons/Symbols, Google Symbols) draw icons from
+// ligatures such as "search" or "close"; Papyrus on them turned every icon into a word.
+const PAPYRUS_HERE = !IN_FRAME && (ENV.isYouTube || ENV.isGoogleNews || (ENV.isGoogleSearch && _isGoogleSearchPath()));
+const _PAPYRUS_NOT_ICON = ':not([class*="material-icons"]):not([class*="material-symbols"]):not([class*="google-symbols"]):not([class*="google-material-icons"])';
+function _papyrusSel(list) { return list.map(function (s) { return 'html.pyt-papyrus ' + s + _PAPYRUS_NOT_ICON; }).join(',\n'); }
 const _papyrusStyleEl = document.createElement('style');
 _papyrusStyleEl.id = '__pyt_papyrus_font';
 _papyrusStyleEl.textContent = [
-    'html.pyt-papyrus body, html.pyt-papyrus div, html.pyt-papyrus p,',
-    'html.pyt-papyrus span, html.pyt-papyrus a, html.pyt-papyrus li,',
-    'html.pyt-papyrus td, html.pyt-papyrus th, html.pyt-papyrus input,',
-    'html.pyt-papyrus textarea, html.pyt-papyrus select, html.pyt-papyrus button,',
-    'html.pyt-papyrus h1, html.pyt-papyrus h2, html.pyt-papyrus h3,',
-    'html.pyt-papyrus h4, html.pyt-papyrus h5, html.pyt-papyrus h6,',
-    'html.pyt-papyrus label, html.pyt-papyrus cite, html.pyt-papyrus em,',
-    'html.pyt-papyrus strong, html.pyt-papyrus blockquote, html.pyt-papyrus pre,',
-    'html.pyt-papyrus code, html.pyt-papyrus figcaption, html.pyt-papyrus article,',
-    'html.pyt-papyrus section, html.pyt-papyrus header, html.pyt-papyrus footer,',
-    'html.pyt-papyrus nav, html.pyt-papyrus aside, html.pyt-papyrus main {',
+    _papyrusSel(['body', 'div', 'p', 'span', 'a', 'li', 'td', 'th', 'input', 'textarea', 'select', 'button',
+        'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'label', 'cite', 'em', 'strong', 'blockquote', 'pre', 'code',
+        'figcaption', 'article', 'section', 'header', 'footer', 'nav', 'aside', 'main']) + ' {',
     '    font-family: Papyrus, "Papyrus Condensed", fantasy !important;',
     '}',
     'html.pyt-papyrus body { font-size: 18px !important; line-height: 1.6 !important; }',
     'html.pyt-papyrus .g .VwiC3b, html.pyt-papyrus .g .IsZvec, html.pyt-papyrus .g .yXK7lf,',
     'html.pyt-papyrus .g .VwiC3b span, html.pyt-papyrus [data-sncf] { font-size: 16px !important; line-height: 1.5 !important; }',
     'html.pyt-papyrus h3, html.pyt-papyrus .LC20lb { font-size: 22px !important; }',
-    'html.pyt-papyrus #video-title, html.pyt-papyrus #title,',
-    'html.pyt-papyrus yt-formatted-string, html.pyt-papyrus .ytd-video-renderer,',
-    'html.pyt-papyrus .ytd-channel-name, html.pyt-papyrus #info-strings,',
-    'html.pyt-papyrus #description {',
+    _papyrusSel(['#video-title', '#title', 'yt-formatted-string', '.ytd-video-renderer', '.ytd-channel-name', '#info-strings', '#description']) + ' {',
     '    font-family: Papyrus, "Papyrus Condensed", fantasy !important;',
     '    font-size: 16px !important;',
     '}',
     '#pyt-settings-panel, #pyt-settings-panel * { font-family: "Roboto", Arial, sans-serif !important; }'
 ].join('\n');
-_appendToHead(_papyrusStyleEl);
+if (PAPYRUS_HERE) _appendToHead(_papyrusStyleEl);
 
 function applyPapyrusFont() {
-    if (SUITE_SETTINGS.papyrusFont) document.documentElement.classList.add('pyt-papyrus');
-    else document.documentElement.classList.remove('pyt-papyrus');
+    _setRootClass('pyt-papyrus', PAPYRUS_HERE && !!SUITE_SETTINGS.papyrusFont);
 }
 applyPapyrusFont();
 
@@ -521,7 +736,7 @@ function createSettingsPanel() {
     }
 
     const panel = _el('div', { id: 'pyt-settings-panel' });
-    panel.appendChild(_el('h2', { textContent: '⚡ Privacy & YouTube Suite v3.7.0' }));
+    panel.appendChild(_el('h2', { textContent: '⚡ Privacy & YouTube Suite v' + SUITE_VERSION }));
 
     // Region & Search
     panel.appendChild(sectionTitle('Region & Search'));
@@ -549,7 +764,7 @@ function createSettingsPanel() {
 
     const presetRow = settingRow('Preset: Social Media', '', toggle('pyt-preset-social', SUITE_SETTINGS.presetSocialMedia));
     presetRow.querySelector('.pyt-setting-desc').replaceWith(
-        _el('div', { className: 'pyt-preset-sites', textContent: 'facebook.com, instagram.com, youtube.com, tiktok.com, x.com' }));
+        _el('div', { className: 'pyt-preset-sites', textContent: BLOCK_PRESETS.socialMedia.join(', ') }));
     panel.appendChild(presetRow);
 
     // Appearance
@@ -597,7 +812,7 @@ function createSettingsPanel() {
 
     // Links & Privacy
     panel.appendChild(sectionTitle('Links & Privacy'));
-    panel.appendChild(settingRow('Skip Redirect Pages', 'Jump straight through google.com/url and youtube.com/redirect warning pages',
+    panel.appendChild(settingRow('Skip Redirect Pages', 'Jump straight through google.com/url and youtube.com/redirect warning pages (you also skip Google\'s "leaving Google" safety check)',
         toggle('pyt-skip-redirect', SUITE_SETTINGS.skipRedirectPages)));
     panel.appendChild(settingRow('Strip Tracking From Outbound Links', 'Remove utm_*, gclid, fbclid, srsltid ... when you click external links',
         toggle('pyt-clean-links', SUITE_SETTINGS.cleanOutboundLinks)));
@@ -671,26 +886,40 @@ function _updateBlockedCount() {
     const el = document.getElementById('pyt-blocked-count');
     if (!el) return;
     const textarea = document.getElementById('pyt-blocked-sites');
-    const lines = (textarea ? textarea.value : SUITE_SETTINGS.blockedSites || '').split('\n').filter(function (l) { return l.trim() && l.trim().indexOf('.') !== -1; });
     const presetToggle = document.getElementById('pyt-preset-social');
-    const presetCount = presetToggle ? (presetToggle.checked ? 5 : 0) : (SUITE_SETTINGS.presetSocialMedia ? 5 : 0);
-    const total = lines.length + presetCount;
+    // Same parser as the filter itself, so duplicates and the 6-entry preset are counted once each
+    // (3.x added a hard-coded 5 to the raw line count).
+    const total = buildBlocklist(textarea ? textarea.value : SUITE_SETTINGS.blockedSites,
+        presetToggle ? presetToggle.checked : SUITE_SETTINGS.presetSocialMedia).length;
     el.textContent = total > 0 ? total + ' domain' + (total > 1 ? 's' : '') + ' blocked' : 'No domains blocked';
 }
 
-// --- Floating gear (Google pages only; YouTube uses shortcuts) ---
-const GEAR_SVG = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">'
-    + '<path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>'
-    + '</svg>';
+// --- Floating gear: Google Search pages only ---
+// Elsewhere (Gmail, Maps, Drive, Docs) a fixed button in the corner sits on top of the app's own
+// controls; Alt+S / Ctrl+? open the panel on every matched page anyway.
+const GEAR_HERE = !IN_FRAME && ENV.isGoogleSearch && _isGoogleSearchPath();
+const GEAR_PATH = 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z';
+
+// createElementNS instead of innerHTML: pages with Trusted Types (Gmail, Docs...) reject any
+// innerHTML string, and 3.x threw that TypeError every 300 ms, forever.
+function _buildGearSvg() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', GEAR_PATH);
+    svg.appendChild(path);
+    return svg;
+}
 
 function createGearButton() {
-    if (ENV.isYouTube) return true;
+    if (!GEAR_HERE) return true;
     if (document.getElementById('pyt-gear-btn')) return true;
     if (!document.body) return false;
     _gearButton = document.createElement('div');
     _gearButton.id = 'pyt-gear-btn';
     _gearButton.title = 'Suite Settings (Alt+S)';
-    _gearButton.innerHTML = GEAR_SVG;
+    _gearButton.appendChild(_buildGearSvg());
     _gearButton.addEventListener('click', function (e) {
         e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
         toggleSettingsPanel();
@@ -699,22 +928,23 @@ function createGearButton() {
     return true;
 }
 
-let _gearPollTimer = ENV.isYouTube ? null : setInterval(function () {
+let _gearPollTimer = !GEAR_HERE ? null : setInterval(function () {
     if (!document.body) return;
-    if (createGearButton()) {
-        clearInterval(_gearPollTimer);
-        // slow watchdog in case Google removes it
-        setInterval(function () { if (!document.getElementById('pyt-gear-btn')) createGearButton(); }, 5000);
-    }
+    let done = true;
+    try { done = createGearButton(); } catch (e) { console.warn('[PrivacySuite] gear button failed:', e); }   // never retry an exception 3x a second
+    if (!done) return;
+    clearInterval(_gearPollTimer);
+    // slow watchdog in case Google removes it
+    setInterval(function () { if (!document.getElementById('pyt-gear-btn')) { try { createGearButton(); } catch (e) {} } }, 5000);
 }, 300);
 
 // --- Global keyboard handler (capture phase) ---
 function handleGlobalKeys(e) {
-    const tag = e.target.tagName;
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable;
+    const t = e.target || {};
+    const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
 
     // Settings shortcuts work everywhere (even inside the home search box)
-    if (e.altKey && !e.ctrlKey && (e.key === 's' || e.key === 'S')) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && _keyIs(e, 's')) {
         e.preventDefault(); e.stopPropagation(); toggleSettingsPanel(); return;
     }
     if (e.ctrlKey && (e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash')))) {
@@ -724,7 +954,7 @@ function handleGlobalKeys(e) {
         e.preventDefault(); e.stopPropagation(); saveAndCloseSettings(); return;
     }
     if (typing) return;
-    if (e.altKey && !e.ctrlKey && (e.key === 'p' || e.key === 'P')) {
+    if (PAPYRUS_HERE && e.altKey && !e.ctrlKey && !e.metaKey && _keyIs(e, 'p')) {
         e.preventDefault(); e.stopPropagation();
         SUITE_SETTINGS.papyrusFont = !SUITE_SETTINGS.papyrusFont;
         _saveSettings(SUITE_SETTINGS);
@@ -732,13 +962,14 @@ function handleGlobalKeys(e) {
         return;
     }
 }
-document.addEventListener('keydown', handleGlobalKeys, true);
+if (!IN_FRAME) document.addEventListener('keydown', handleGlobalKeys, true);
 
 
 // ============================================================
 // MODULE 7: REGION SETTER
 // ============================================================
 _safeRun('Module7:RegionSetter', function () {
+    if (IN_FRAME) return;               // an embedded player reloaded with &gl= gains nothing
     if (!SUITE_SETTINGS.regionEnabled || !SUITE_SETTINGS.region) return;
     const region = SUITE_SETTINGS.region.toUpperCase();
     if (!/^[A-Z]{2}$/.test(region)) return;
@@ -765,6 +996,8 @@ _safeRun('Module11:SearchURLCleaner', function () {
     const url = new URL(location.href);
     const params = url.searchParams;
     if (params.toString().split('&').length <= 1) return;
+    // AI Mode keeps its conversation state in extra params (aep, mstk, ...); stripping them breaks it.
+    if (params.get('udm') === '50') return;
 
     const toRemove = [];
     params.forEach(function (value, key) { if (KEEP.indexOf(key) === -1) toRemove.push(key); });
@@ -808,23 +1041,7 @@ if (ENV.isGoogleSearch) {
 _safeRun('Module12:SearchBlocklist', function () {
     if (location.pathname !== '/search') return;
 
-    const PRESETS = { socialMedia: ['facebook.com', 'instagram.com', 'youtube.com', 'tiktok.com', 'x.com', 'twitter.com'] };
     const RESULT_SELECTORS = '.g, .MjjYud, .tF2Cxc, video-voyager, .pkG3hd, .ct3b9e, .WlydOe, .SoaBEf, .JJZKK, [data-hveid]';
-
-    function buildBlocklist() {
-        const domains = [];
-        const userSites = (SUITE_SETTINGS.blockedSites || '').split('\n');
-        for (let i = 0; i < userSites.length; i++) {
-            const d = userSites[i].trim().toLowerCase()
-                .replace(/^\*?:?\/\/\*?\.?/, '').replace(/\/\*$/, '').replace(/^www\./, '');
-            if (d && d.indexOf('.') !== -1) domains.push(d);
-        }
-        if (SUITE_SETTINGS.presetSocialMedia) {
-            for (let j = 0; j < PRESETS.socialMedia.length; j++)
-                if (domains.indexOf(PRESETS.socialMedia[j]) === -1) domains.push(PRESETS.socialMedia[j]);
-        }
-        return domains;
-    }
 
     function isBlockedHost(hostname, blocklist) {
         for (let i = 0; i < blocklist.length; i++)
@@ -866,18 +1083,27 @@ _safeRun('Module12:SearchBlocklist', function () {
         return target;
     }
 
-    function decodeHref(href) {
-        if (!href || href === '#') return null;
-        if (href.startsWith('/url')) {
-            const m = /[?&](?:q|url)=([^&]+)/.exec(href);
-            return m ? decodeURIComponent(m[1]) : null;
+    // Where a result link really goes: /url?q=... (relative or absolute), /imgres, AMP and the
+    // encrypted /goto links all go through the shared decoder. Links to Google's own search
+    // pages (and /goto tokens it cannot resolve) say nothing about the result's site.
+    const _gotoCache = new Map();
+    function realHref(a) {
+        const raw = a.getAttribute('href');
+        if (!raw || raw.charAt(0) === '#') return null;
+        if (_gotoCache.has(raw)) return _gotoCache.get(raw);
+        let out = null;
+        try { out = getRealLinkFromGoogleUrl(a) || null; } catch (e) {}
+        if (out) {
+            if (a.pathname === '/goto') { if (_gotoCache.size > 500) _gotoCache.clear(); _gotoCache.set(raw, out); }   // the W_jd scan is the costly part
+            return out;
         }
-        if (href.startsWith('/search') || href.startsWith('/webhp') || href.startsWith('#')) return null;
-        return href;
+        const own = a.hostname === location.hostname || a.hostname === 'www.google.com';
+        if (own && /^\/(search|webhp|goto|url)$/.test(a.pathname)) return null;
+        return a.href;
     }
 
     function scanResults(root) {
-        const blocklist = buildBlocklist();
+        const blocklist = buildBlocklist(SUITE_SETTINGS.blockedSites, SUITE_SETTINGS.presetSocialMedia);
         if (blocklist.length === 0) return;
 
         // Strategy 1: known result containers
@@ -887,7 +1113,7 @@ _safeRun('Module12:SearchBlocklist', function () {
             if (block.dataset.pytBlocked) continue;
             const links = block.querySelectorAll('a[href]');
             for (let j = 0; j < links.length; j++) {
-                const href = decodeHref(links[j].getAttribute('href'));
+                const href = realHref(links[j]);
                 if (href && isBlockedUrl(href, blocklist)) { hideResult(findHideTarget(block)); break; }
             }
         }
@@ -904,7 +1130,7 @@ _safeRun('Module12:SearchBlocklist', function () {
         // Strategy 2: broad sweep for stray links
         const allLinks = root.querySelectorAll('a[href]');
         for (let k = 0; k < allLinks.length; k++) {
-            const aHref = decodeHref(allLinks[k].getAttribute('href'));
+            const aHref = realHref(allLinks[k]);
             if (!aHref || !isBlockedUrl(aHref, blocklist)) continue;
             const container = allLinks[k].closest(RESULT_SELECTORS);
             if (container) { hideResult(findHideTarget(container)); continue; }
@@ -954,7 +1180,8 @@ const preferenceObservers = [];
 let forceNoReferrer = true;
 let noping = true;
 let stripAiOverviews = false;
-setupAggresiveUglyLinkPreventer();
+// The page-world hook is a <script> that must run (and be checked) synchronously, so wait for <html>.
+_whenRoot(setupAggresiveUglyLinkPreventer);
 
 
 if (typeof chrome == 'object' && chrome.storage) {
@@ -1005,8 +1232,6 @@ function stripTrackingParams(href) {
 }
 
 function cleanAnchorExtras(a) {
-    // Google Images: tile links may be /goto tokens but carry the landing page in data-lpage
-    if (a.pathname === '/goto' && a.dataset && a.dataset.lpage && /^https?:\/\//i.test(a.dataset.lpage)) a.href = a.dataset.lpage;
     if (!SUITE_SETTINGS.cleanOutboundLinks) return;
     if (!a.hostname || a.hostname === location.hostname || FIRST_PARTY_HOST.test(a.hostname)) return;
     const c = stripTrackingParams(a.href);
@@ -1024,10 +1249,21 @@ function handlePointerPress(e) {
     if (noping) a.removeAttribute('ping');
     let realLink = getRealLinkFromGoogleUrl(a);
     if (realLink) { a.href = realLink; realLink = getRealLinkFromGoogleUrl(a); if (realLink) a.href = realLink; }
+    else if (isGoogleGotoLink(a)) {
+        // Still encrypted. If this script runs in an isolated world (some managers/browsers), it
+        // cannot see Google's window.W_jd; the page-world hook can. Ask it, synchronously, to
+        // re-resolve (same bridge as Don't Track Me Google's dtmg_sync_fixup_goto_url).
+        try { a.dispatchEvent(new CustomEvent('pyt_sync_fixup_goto_url', { bubbles: true })); } catch (err) {}
+    }
     if (a.dataset && a.dataset.ved) a.removeAttribute('data-ved');
     try { cleanAnchorExtras(a); } catch (err) {}
     updateReferrerPolicy(a);
     if (e.eventPhase === Event.CAPTURING_PHASE) { const eo = { capture: false, once: true }; a.addEventListener(e.type, handlePointerPress, eo); document.addEventListener(e.type, handlePointerPress, eo); }
+}
+
+function isGoogleGotoLink(a) {
+    if (a.hostname !== location.hostname && a.hostname !== 'www.google.com') return false;
+    return a.pathname === '/goto' || (a.pathname === '/url' && /[?&]url=CAES/.test(a.search));
 }
 
 const safelistDomains = /\.(zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com|gotomeeting\.com|whereby\.com)$/;
@@ -1052,34 +1288,7 @@ function decodeGoogleNewsUrl(articleId) {
     } catch (e) {}
 }
 
-// NOTE: this function is also stringified into the page context — keep it self-contained.
-function getRealLinkFromGoogleUrl(a) {
-    if (a.protocol !== 'https:' && a.protocol !== 'http:') return;
-    var url, hn = a.hostname, pn = a.pathname;
-    if ((hn === location.hostname || hn === '[www.google.com](https://www.google.com)') && (pn === '/url' || pn === '/local_url' || pn === '/searchurl/rr.html' || pn === '/linkredirect')) {
-        url = /[?&](?:q|url|dest)=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]);
-        url = /[?&](?:q|url)=((?:%2[Ff]|\/)[^&]+)/.exec(a.search); if (url) return a.origin + decodeURIComponent(url[1]);
-        url = /[#&]url=(https?[:%][^&]+)/.exec(a.hash); if (url) return decodeURIComponent(url[1]);
-    }
-    if (hn === 'googleweblight.com' && pn === '/fp') { url = /[?&]u=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
-    if (hn === 'news.google.com' && (pn.startsWith('/articles/') || pn.startsWith('/read/') || pn.startsWith('/rss/articles/'))) {
-        var parts = pn.split('/'); var articleId = parts[parts.length - 1];
-        if (articleId) {
-            try {
-                var b64 = articleId.replace(/-/g, '+').replace(/_/g, '/'); while (b64.length % 4) b64 += '=';
-                var decoded = atob(b64); var idx = decoded.indexOf('\x68\x74\x74\x70'); if (idx !== -1) {
-                    var u = ''; for (var i = idx; i < decoded.length; i++) { var code = decoded.charCodeAt(i); if (code < 32 || code > 126) break; u += decoded[i]; }
-                    if (u.startsWith('http://') || u.startsWith('https://')) return u;
-                }
-            } catch (e) {}
-        }
-    }
-    if ((hn === '[www.youtube.com](https://www.youtube.com)' || hn === 'youtube.com' || hn === 'm.youtube.com') && pn === '/redirect') { url = /[?&]q=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
-    if ((hn === location.hostname || hn === '[www.google.com](https://www.google.com)') && pn === '/imgres') { url = /[?&]imgrefurl=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); url = /[?&]imgurl=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
-    if ((hn === location.hostname || hn === '[www.google.com](https://www.google.com)') && pn.startsWith('/amp/s/')) { var ampUrl = pn.substring('/amp/s/'.length); if (ampUrl) return 'https://' + ampUrl + a.search + a.hash; }
-    if (hn === 'scholar.google.com' && pn === '/scholar_url') { url = /[?&]url=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
-    if (hn === 'translate.google.com' && pn === '/translate') { url = /[?&]u=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
-}
+// getRealLinkFromGoogleUrl() lives in the SHARED section (Module 12 uses it too).
 
 function getSanitizedIntentUrl(intentUrl) {
     if (!intentUrl.startsWith('intent:')) return;
@@ -1118,6 +1327,8 @@ function setupAggresiveUglyLinkPreventer() {
         var rpsDesc = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, 'referrerPolicy');
         var getReferrerPolicy = rpsDesc && rpsDesc.get ? rpsDesc.get.bind(currentScript) : function () { return ''; };
         function updateReferrerPolicy(a) { try { if (rpGet(a) === 'no-referrer') return; var rp = getReferrerPolicy(); if (rp) rpSet(a, rp); } catch (e) {} }
+        // Bridge for /goto links: re-run the hooked setter, which resolves them from window.W_jd.
+        document.addEventListener('pyt_sync_fixup_goto_url', function (ev) { var t = ev.target; if (t && (t.tagName === 'A' || t.tagName === 'a')) t.href += ''; });
         currentScript.dataset.jsEnabled = 1;
     } + ')(' + getRealLinkFromGoogleUrl + ');');
     callImmediatelyAndOnPreferenceUpdate(function () { s.referrerPolicy = getReferrerPolicy(); });
@@ -1202,55 +1413,92 @@ function newURL(href) { try { return new URL(href); } catch (e) { const a = docu
 // ============================================================
 if (ENV.isGoogleSearch && SUITE_SETTINGS.endlessGoogle) {
 _safeRun('Module6:EndlessGoogle', function () {
-    if (location.href.indexOf('tbm=isch') !== -1) return;
     if (location.pathname !== '/search') return;
-    if (window.top !== window.self) return;
+    const params = new URLSearchParams(location.search);
+    if (!params.get('q')) return;
+    // Only plain result lists can be stitched together. Images (udm=2, tbm=isch), AI Mode (udm=50),
+    // Shopping, Maps, Flights... render results with their own scripts and break when appended.
+    // Allow-list, so a new Google vertical stays untouched until someone checks it.
+    const UDM_OK = [null, '14', '7', '12', '18', '36'];   // all, Web, Videos, News, Forums, Books
+    const TBM_OK = [null, 'nws', 'vid', 'bks'];
+    if (UDM_OK.indexOf(params.get('udm')) === -1 || TBM_OK.indexOf(params.get('tbm')) === -1) return;
 
     const loadWindowSize = 1.6;
+    const MAX_EXTRA_PAGES = 10;                      // ~100 extra results; keeps memory bounded
     const filtersAll = ['#foot', '#bottomads'];
     const filtersCol = filtersAll.concat(['#extrares', '#imagebox_bigimages']);
+    // Continue from where this page is: 3.x always asked for start=10, so page 3 (start=20)
+    // was followed by page 2 again.
+    const perPage = Math.max(1, parseInt(params.get('num'), 10) || 10);
+    let nextStart = (parseInt(params.get('start'), 10) || 0) + perPage;
 
     const endlessCSS = document.createElement('style');
     endlessCSS.textContent = '.pyt-page-divider{position:relative;display:flex;flex-direction:row-reverse;align-items:center;margin:1.5em 0;color:#808080;font-size:13px}.pyt-page-divider::before{content:"";background-color:#dadce0;height:1px;width:100%;margin:0 1.5em}html[dark] .pyt-page-divider::before{background-color:#3c4043}html[dark] .pyt-page-divider{color:#9aa0a6}.pyt-endless-msg{position:fixed;bottom:12px;left:12px;padding:6px 14px;background:#1a73e8;color:#fff;font-size:12px;border-radius:6px;z-index:99999;display:none;font-family:Arial,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.15)}.pyt-endless-msg.shown{display:block}';
 
-    let pageNumber = 1, prevScrollY = 0, nextPageLoading = false, noMoreResults = false, msgEl = null;
+    let pagesLoaded = 0, prevScrollY = 0, nextPageLoading = false, noMoreResults = false, msgEl = null, hadNextLink = false;
 
     function filterNode(node, filters) { for (let i = 0; i < filters.length; i++) { const child = node.querySelector(filters[i]); if (child && child.parentNode) child.parentNode.removeChild(child); } }
 
+    function showMsg(text, isError, ms) {
+        if (!msgEl) return;
+        msgEl.textContent = text; msgEl.style.background = isError ? '#d93025' : '#1a73e8';
+        msgEl.classList.add('shown');
+        if (ms) setTimeout(function () { msgEl.classList.remove('shown'); }, ms);
+    }
+    function hideMsg() { if (msgEl) msgEl.classList.remove('shown'); }
+
+    // XHR with responseType 'document': the browser parses the HTML itself, so no DOMParser or
+    // innerHTML string sink is involved (Trusted Types safe), and scripts in it never run.
+    function fetchDoc(url) {
+        return new Promise(function (resolve, reject) {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', url);
+            xhr.responseType = 'document';
+            xhr.onload = function () {
+                if (/\/sorry\//.test(xhr.responseURL || '')) return reject(new Error('captcha'));
+                if (xhr.status !== 200 || !xhr.response) return reject(new Error('HTTP ' + xhr.status));
+                resolve(xhr.response);
+            };
+            xhr.onerror = function () { reject(new Error('network')); };
+            xhr.send();
+        });
+    }
+
     function requestNextPage() {
-        if (noMoreResults) return;
-        const nextUrl = new URL(location.href); if (!nextUrl.searchParams.has('q')) return;
+        if (noMoreResults || nextPageLoading) return;
+        if (pagesLoaded >= MAX_EXTRA_PAGES) { noMoreResults = true; return; }
+        const nextUrl = new URL(location.href);
+        nextUrl.searchParams.set('start', String(nextStart));
         nextPageLoading = true;
-        nextUrl.searchParams.set('start', String(pageNumber * 10));
-        if (msgEl) msgEl.classList.add('shown');
-        fetch(nextUrl.href).then(function (r) { return r.text(); }).then(function (text) {
-            const doc = new DOMParser().parseFromString(text, 'text/html');
+        showMsg('Loading next page...', false, 0);
+        fetchDoc(nextUrl.href).then(function (doc) {
             const content = doc.querySelector('#center_col') || doc.querySelector('#rcnt');
-            if (!content || (!content.querySelector('#rso') && !content.querySelector('.g'))) { noMoreResults = true; nextPageLoading = false; if (msgEl) msgEl.classList.remove('shown'); return; }
-            content.id = 'pyt_page_' + pageNumber; filterNode(content, filtersCol); content.style.marginLeft = '0';
-            const divider = document.createElement('div'); divider.textContent = 'Page ' + (pageNumber + 1); divider.className = 'pyt-page-divider';
+            if (!content || (!content.querySelector('#rso') && !content.querySelector('.g'))) { noMoreResults = true; nextPageLoading = false; hideMsg(); return; }
+            content.id = 'pyt_page_' + (pagesLoaded + 1); filterNode(content, filtersCol); content.style.marginLeft = '0';
+            const divider = document.createElement('div'); divider.textContent = 'Page ' + (Math.floor(nextStart / perPage) + 1); divider.className = 'pyt-page-divider';
             const container = document.querySelector('#center_col') || document.querySelector('#rcnt');
-            if (container) { container.appendChild(divider); container.appendChild(content); }
-            pageNumber++; nextPageLoading = false; if (msgEl) msgEl.classList.remove('shown');
+            if (container) { container.appendChild(divider); container.appendChild(document.adoptNode(content)); }
+            pagesLoaded++; nextStart += perPage;
+            // the fetched page had no "Next" link: it was the last one
+            if (hadNextLink && !doc.querySelector('#pnnext')) noMoreResults = true;
+            nextPageLoading = false; hideMsg();
         }).catch(function (err) {
             nextPageLoading = false;
-            console.warn('[PrivacySuite] Endless scroll error:', err);
-            if (msgEl) {
-                msgEl.textContent = 'Failed to load next page';
-                msgEl.style.background = '#d93025';
-                msgEl.classList.add('shown');
-                setTimeout(function () { msgEl.classList.remove('shown'); msgEl.textContent = 'Loading next page...'; msgEl.style.background = '#1a73e8'; }, 3000);
-            }
+            if (err && err.message === 'captcha') { noMoreResults = true; showMsg('Google asked for a CAPTCHA: endless scroll stopped', true, 6000); return; }
+            console.warn('[PrivacySuite] Endless scroll failed:', err);
+            showMsg('Failed to load next page', true, 3000);
         });
     }
 
     function onScroll() {
         const y = window.scrollY; const delta = y - prevScrollY;
-        if (!nextPageLoading && !noMoreResults && delta > 0 && y + window.innerHeight * loadWindowSize >= document.body.clientHeight) requestNextPage();
+        const docH = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+        if (!nextPageLoading && !noMoreResults && delta > 0 && y + window.innerHeight * loadWindowSize >= docH) requestNextPage();
         prevScrollY = y;
     }
 
     function initEndless() {
+        hadNextLink = !!document.querySelector('#pnnext');
         prevScrollY = window.scrollY; window.addEventListener('scroll', onScroll, { passive: true }); filterNode(document, filtersAll);
         _appendToHead(endlessCSS);
         msgEl = document.createElement('div'); msgEl.className = 'pyt-endless-msg'; msgEl.textContent = 'Loading next page...';
@@ -1275,7 +1523,11 @@ ytStyleEl.id = '__privacy_yt_suite_styles';
 let ytCSS = '';
 
 // Ad blocking
-ytCSS += '#masthead-ad,ytd-rich-item-renderer.style-scope.ytd-rich-grid-row #content:has(.ytd-display-ad-renderer),.video-ads.ytp-ad-module,tp-yt-paper-dialog:has(yt-mealbar-promo-renderer),yt-mealbar-promo-renderer,ytmusic-mealbar-promo-renderer,ytmusic-statement-banner-renderer,ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],#related #player-ads,#related ytd-ad-slot-renderer,ytd-ad-slot-renderer,ytd-popup-container:has(a[href="/premium"]),ad-slot-renderer,ytm-companion-ad-renderer,#player-ads,#panels>ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],.ytp-featured-product,ytd-merch-shelf-renderer,.ytp-suggested-action,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,.ytp-ad-avatar-lockup-card,ytd-promoted-sparkles-web-renderer,ytd-statement-banner-renderer,.ytp-ad-action-interstitial,.ytp-ad-overlay-container,.ytp-ad-image-overlay,ytd-promoted-video-renderer,ytd-brand-video-singleton-renderer{display:none!important}';
+ytCSS += '#masthead-ad,ytd-rich-item-renderer.style-scope.ytd-rich-grid-row #content:has(.ytd-display-ad-renderer),.video-ads.ytp-ad-module,tp-yt-paper-dialog:has(yt-mealbar-promo-renderer),yt-mealbar-promo-renderer,ytmusic-mealbar-promo-renderer,ytmusic-statement-banner-renderer,ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],#related #player-ads,#related ytd-ad-slot-renderer,ytd-ad-slot-renderer,ad-slot-renderer,ytm-companion-ad-renderer,#player-ads,#panels>ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],.ytp-featured-product,ytd-merch-shelf-renderer,.ytp-suggested-action,ytd-in-feed-ad-layout-renderer,ytd-banner-promo-renderer,.ytp-ad-avatar-lockup-card,ytd-promoted-sparkles-web-renderer,ytd-statement-banner-renderer,.ytp-ad-action-interstitial,.ytp-ad-overlay-container,.ytp-ad-image-overlay,ytd-promoted-video-renderer,ytd-brand-video-singleton-renderer{display:none!important}';
+// More from youtube-classic's selector list: Premium-family banner, "Promoted" shelves. (Not its
+// [class*="ads-renderer"]: that substring also matches "uploads-renderer".) The Premium nag
+// dialog is NOT hidden here: hiding a modal leaves its dark backdrop over the page. JS removes both.
+ytCSS += 'ytd-rich-section-renderer:has([href^="/premium/family"]),div#dismissible[class*=shelf-renderer]:has(badge-shape.ytBadgeShapePromoted){display:none!important}';
 
 // Watch-page scroll fix
 ytCSS += 'ytd-page-manager,#page-manager.ytd-app{overflow-y:auto!important;overflow-x:hidden!important}ytd-app{overflow-y:auto!important}';
@@ -1284,8 +1536,9 @@ ytCSS += 'ytd-watch-grid,ytd-watch-grid #primary.ytd-watch-grid,ytd-watch-grid #
 ytCSS += 'ytd-watch-flexy[theater],ytd-watch-flexy[fullscreen]{overflow:visible!important}.ytp-fullscreen-grid{overflow:visible!important}';
 ytCSS += 'html[watch-active] body,html body.watch-active{overflow-y:auto!important}ytd-watch-flexy:not([theater]):not([fullscreen]){min-height:0!important}';
 
-// "Still watching?" popup
-ytCSS += 'yt-confirm-dialog-renderer[dialog-type="confirm-interrupt"],tp-yt-paper-dialog:has(yt-confirm-dialog-renderer){display:none!important}';
+// (3.x hid "tp-yt-paper-dialog:has(yt-confirm-dialog-renderer)" here to bury "Still watching?".
+// That selector matches EVERY confirm dialog: Unsubscribe, Delete playlist, Clear history...
+// "Still watching?" is now handled in Module 4.)
 
 // Focus mode
 ytCSS += 'html.pyt-focus-mode ytd-watch-flexy #secondary.ytd-watch-flexy,html.pyt-focus-mode ytd-watch-flexy #related,html.pyt-focus-mode ytd-watch-next-secondary-results-renderer,html.pyt-focus-mode ytd-compact-video-renderer,html.pyt-focus-mode ytd-compact-radio-renderer{display:none!important}';
@@ -1309,7 +1562,9 @@ function makeToggleStyle(id, css) {
 }
 
 const hideShortsStyleEl = makeToggleStyle('pyt-hide-shorts-style',
-    'ytm-pivot-bar-item-renderer:has(.pivot-shorts),ytd-mini-guide-entry-renderer[aria-label="Shorts"],a.yt-simple-endpoint.style-scope.ytd-guide-entry-renderer[title="Shorts"],ytd-reel-shelf-renderer.style-scope:is(.ytd-item-section-renderer,.ytd-structured-description-content-renderer),ytd-rich-shelf-renderer[is-shorts],ytm-rich-section-renderer:has(a[href^="/shorts"]),ytm-reel-shelf-renderer:has(a[href^="/shorts"]),grid-shelf-view-model.ytGridShelfViewModelHost:has(a[href^="/shorts"]),[is-short],[is-shorts-grid] ytd-continuation-item-renderer,ytd-video-renderer:has(a[href^="/shorts"]),ytd-reel-item-renderer:has(a[href^="/shorts"]),ytd-rich-item-renderer:has(a[href^="/shorts"]),ytd-grid-video-renderer:has(a[href^="/shorts"]),ytd-compact-video-renderer:has(a[href^="/shorts"]),ytd-search ytd-shelf-renderer:has(a[href^="/shorts"]),ytm-reel-item-renderer:has(a[href^="/shorts"]),ytm-video-with-context-renderer:has(a[href^="/shorts"]),ytm-compact-video-renderer:has(a[href^="/shorts"]),.ytGridShelfViewModelGridShelfItem:has(a[href^="/shorts"]),ytd-browse ytd-item-section-renderer:has(yt-img-shadow#avatar):has(div#title-text):has(ytd-video-renderer):has(a[href^="/shorts"]){display:none!important}');
+    'ytm-pivot-bar-item-renderer:has(.pivot-shorts),ytd-mini-guide-entry-renderer[aria-label="Shorts"],a.yt-simple-endpoint.style-scope.ytd-guide-entry-renderer[title="Shorts"],ytd-reel-shelf-renderer.style-scope:is(.ytd-item-section-renderer,.ytd-structured-description-content-renderer),ytd-rich-shelf-renderer[is-shorts],ytm-rich-section-renderer:has(a[href^="/shorts"]),ytm-reel-shelf-renderer:has(a[href^="/shorts"]),grid-shelf-view-model.ytGridShelfViewModelHost:has(a[href^="/shorts"]),[is-short],[is-shorts-grid] ytd-continuation-item-renderer,ytd-video-renderer:has(a[href^="/shorts"]),ytd-reel-item-renderer:has(a[href^="/shorts"]),ytd-rich-item-renderer:has(a[href^="/shorts"]),ytd-grid-video-renderer:has(a[href^="/shorts"]),ytd-compact-video-renderer:has(a[href^="/shorts"]),ytd-search ytd-shelf-renderer:has(a[href^="/shorts"]),ytm-reel-item-renderer:has(a[href^="/shorts"]),ytm-video-with-context-renderer:has(a[href^="/shorts"]),ytm-compact-video-renderer:has(a[href^="/shorts"]),.ytGridShelfViewModelGridShelfItem:has(a[href^="/shorts"]),ytd-browse ytd-item-section-renderer:has(yt-img-shadow#avatar):has(div#title-text):has(ytd-video-renderer):has(a[href^="/shorts"]),' +
+    // youtube-classic: home/search Shorts shelves, and the whole guide entry (not just its link, which left an empty row)
+    'ytd-rich-section-renderer:has(a[href*="/shorts/"]),grid-shelf-view-model:has(a[href*="/shorts/"]),ytd-guide-entry-renderer:has(a[title="Shorts"]),ytd-mini-guide-entry-renderer:has(a[title="Shorts"]){display:none!important}');
 
 const adBlurStyleEl = makeToggleStyle('pyt-ad-blur-style',
     '#movie_player.ad-showing video.html5-main-video{filter:blur(40px) opacity(0.3) grayscale(0.8)!important;transition:filter 0.3s ease!important}#movie_player.ad-showing .ytp-ad-text,#movie_player.ad-showing .ytp-ad-preview-container{filter:blur(3px) opacity(0.4)!important}');
@@ -1335,8 +1590,9 @@ function buildGridCSS(cols) {
     css += B + ' ytd-two-column-browse-results-renderer.grid:not(.grid-disabled),' + S + ' ytd-two-column-browse-results-renderer.grid:not(.grid-disabled){max-width:100%!important}';
     css += B + ' ytd-two-column-browse-results-renderer.grid-5-columns,' + B + ' ytd-two-column-browse-results-renderer.grid-6-columns,' + S + ' ytd-two-column-browse-results-renderer.grid-5-columns,' + S + ' ytd-two-column-browse-results-renderer.grid-6-columns{width:100%!important;max-width:100%!important}';
     css += B + ' ytd-rich-section-renderer,' + S + ' ytd-rich-section-renderer{display:none!important}';
-    css += '@media(max-width:1200px){' + B + ' ytd-rich-grid-renderer,' + S + ' ytd-rich-grid-renderer{--ytd-rich-grid-items-per-row:3!important}}';
-    css += '@media(min-width:1201px) and (max-width:1600px){' + B + ' ytd-rich-grid-renderer,' + S + ' ytd-rich-grid-renderer{--ytd-rich-grid-items-per-row:4!important}}';
+    // Smaller screens cap the column count; they must never RAISE it (3.x turned a choice of 3 into 4).
+    css += '@media(max-width:1200px){' + B + ' ytd-rich-grid-renderer,' + S + ' ytd-rich-grid-renderer{--ytd-rich-grid-items-per-row:' + Math.min(cols, 3) + '!important}}';
+    css += '@media(min-width:1201px) and (max-width:1600px){' + B + ' ytd-rich-grid-renderer,' + S + ' ytd-rich-grid-renderer{--ytd-rich-grid-items-per-row:' + Math.min(cols, 4) + '!important}}';
     css += '@media(min-width:1601px){' + B + ' ytd-rich-grid-renderer,' + S + ' ytd-rich-grid-renderer{--ytd-rich-grid-items-per-row:' + cols + '!important}}';
     return css;
 }
@@ -1357,12 +1613,35 @@ applyStyleToggles();
 // ============================================================
 // MODULE 3: SHORTS REDIRECT (gated by hideShorts)
 // ============================================================
+// Build the watch URL from parts. 3.x string-replaced '/shorts/' with '/watch?v=', so
+// /shorts/ID?feature=share became /watch?v=ID?feature=share: YouTube read the id as
+// "ID?feature=share" and showed "video unavailable". (Same fix as the repo's v4.0.0.)
+function shortsUrlToWatch(href) {
+    let u;
+    try { u = new URL(href, location.href); } catch (e) { return null; }
+    if (!/(^|\.)youtube\.com$/.test(u.hostname)) return null;     // someone else's /shorts/ path
+    const m = /^\/shorts\/([\w-]+)/.exec(u.pathname);
+    if (!m) return null;
+    const w = new URL('/watch', u.origin);
+    w.searchParams.set('v', m[1]);
+    ['t', 'list'].forEach(function (k) { const v = u.searchParams.get(k); if (v) w.searchParams.set(k, v); });   // the only params a watch page uses
+    return w.href;
+}
 function redirectShorts() {
-    if (!SUITE_SETTINGS.hideShorts) return;
-    if (location.pathname.indexOf('/shorts/') !== -1)
-        location.replace(location.href.replace('/shorts/', '/watch?v='));
+    if (!SUITE_SETTINGS.hideShorts || IN_FRAME || !location.pathname.startsWith('/shorts/')) return;
+    const target = shortsUrlToWatch(location.href);
+    if (target) location.replace(target);
 }
 redirectShorts();
+// Catch the click itself, before YouTube's router starts the Shorts player only to be redirected.
+document.addEventListener('click', function (e) {
+    if (!SUITE_SETTINGS.hideShorts || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const a = e.target && e.target.closest ? e.target.closest('a[href*="/shorts/"]') : null;
+    const target = a ? shortsUrlToWatch(a.href) : null;
+    if (!target) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    location.assign(target);
+}, true);
 let _lastHref = location.href;
 function onYTNavigate() { if (_lastHref !== location.href) { _lastHref = location.href; redirectShorts(); } }
 document.addEventListener('yt-page-data-fetched', onYTNavigate);
@@ -1394,18 +1673,34 @@ function buildHomeSearch() {
     input.addEventListener('keypress', function (e) { e.stopPropagation(); });
     btn.addEventListener('click', go);
     form.appendChild(input); form.appendChild(btn);
-    inner.appendChild(title); inner.appendChild(form);
+    // The masthead and guide are hidden too, so without these the search box is the only way out.
+    const links = document.createElement('div'); links.className = 'pyt-home-links';
+    [['Subscriptions', '/feed/subscriptions'], ['History', '/feed/history'], ['Watch later', '/playlist?list=WL'],
+        ['Playlists', '/feed/playlists'], ['You', '/feed/you']].forEach(function (l) {
+        const a = document.createElement('a'); a.href = l[1]; a.textContent = l[0]; links.appendChild(a);
+    });
+    inner.appendChild(title); inner.appendChild(form); inner.appendChild(links);
     wrap.appendChild(inner);
     const hint = document.createElement('div'); hint.className = 'pyt-home-search-hint'; hint.textContent = 'Alt+S = settings';
     wrap.appendChild(hint);
     return wrap;
 }
 
+// www + m.youtube.com only. On music.youtube.com "/" is the music home, and the form sent
+// searches to /results, which YouTube Music does not have.
+const SEARCH_HOME_HERE = !IN_FRAME && (ENV.isYouTubeDesktop || ENV.isYouTubeMobile);
+let _homePaused = false;
 function applySearchHome() {
-    const on = !!SUITE_SETTINGS.searchAsHome && location.pathname === '/';
-    document.documentElement.classList.toggle('pyt-search-home', on);   // works at document-start
+    const on = SEARCH_HOME_HERE && !!SUITE_SETTINGS.searchAsHome && location.pathname === '/';
+    _setRootClass('pyt-search-home', on);                               // safe at document-start
     const existing = document.getElementById('pyt-home-search');
-    if (!on) { if (existing) existing.remove(); return; }
+    if (!on) { _homePaused = false; if (existing) existing.remove(); return; }
+    // The feed is hidden, not unloaded: a video still in the miniplayer would keep playing unseen.
+    if (!_homePaused) {
+        _homePaused = true;
+        const v = document.querySelector('video.html5-main-video');
+        if (v && !v.paused) { try { v.pause(); } catch (e) {} }
+    }
     if (!document.body) return;                                         // retried by interval/observer
     if (existing && existing.isConnected) return;
     const el = buildHomeSearch();
@@ -1419,9 +1714,12 @@ applySearchHome();
 // ============================================================
 // MODULE 4: AD SKIP + MUTE + SPEED-UP
 // ============================================================
-let _cachedPlayerEl = null, _lastAdState = false, _playerMutedBeforeAd = null, _preAdPlaybackRate = 1;
+let _cachedPlayerEl = null, _lastAdState = false, _preAd = null, _contentRate = 0;
 
-function _getPlayerEl() { return document.querySelector('.html5-video-player'); }
+function _getPlayerEl() { return document.querySelector('#movie_player') || document.querySelector('.html5-video-player'); }
+function _getMainVideo(p) { return (p && p.querySelector('video.html5-main-video')) || document.querySelector('video.html5-main-video'); }
+// The player's own classes are the reliable "an ad is on screen" signal.
+function _adPlaying(p) { return !!(p && p.classList && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))); }
 function _getMuteBtn() { const p = _getPlayerEl(); return p ? p.querySelector('.ytp-mute-button button') || p.querySelector('.ytp-mute-button') : null; }
 function _isMutedViaButton() {
     // 1) Player API (language-independent)  2) <video>.muted  3) localized aria-label fallback
@@ -1437,113 +1735,204 @@ function _isMutedViaButton() {
 function _clickMute() { if (_isMutedViaButton() === false) { const btn = _getMuteBtn(); if (btn) btn.click(); } }
 function _clickUnmute() { if (_isMutedViaButton() === true) { const btn = _getMuteBtn(); if (btn) btn.click(); } }
 
+const AD_SKIP_SELECTOR = '.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, button.ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, button[class*="ytp-ad-skip"], .ytp-ad-skip-button-text';
+
+function _muteForAd(player, video) {
+    if (ENV.isYouTubeMobile) return;
+    // Player API first: muting only the <video> lets YouTube re-sync it back to "unmuted".
+    try { if (player && typeof player.mute === 'function') player.mute(); else _clickMute(); } catch (e) {}
+    if (video && !video.muted) video.muted = true;
+}
+
+function _restoreAfterAd(player, video) {
+    const pre = _preAd; _preAd = null;
+    if (!video) return;
+    // Our 16x can outlive the ad. Use YouTube's own speed state (what its speed menu shows), else the
+    // last content speed we saw, else the default. 3.x restored the speed it read DURING the ad, which
+    // is YouTube's 1x for ads, so a 1.5x/2x viewer dropped to 1x after every ad.
+    if (video.playbackRate === 16) {
+        let r = 0;
+        try { if (player && typeof player.getPlaybackRate === 'function') r = player.getPlaybackRate(); } catch (e) {}
+        if (!(r > 0 && r < 16)) r = (_contentRate > 0 && _contentRate < 16) ? _contentRate : (SUITE_SETTINGS.defaultSpeed || 1);
+        video.playbackRate = r;
+    }
+    if (!pre || ENV.isYouTubeMobile) return;
+    if (pre.muted === false) {
+        try { if (player && typeof player.unMute === 'function') player.unMute(); else _clickUnmute(); } catch (e) {}
+        if (video.muted) video.muted = false;
+    }
+    if (video.volume === 0 && pre.volume > 0) video.volume = pre.volume;   // 3.x set volume 0 and never restored it
+}
+
 function skipVideoAd() {
     if (location.pathname.startsWith('/shorts/')) return;
-    const adShowing = document.querySelector('.ad-showing');
-    const pieCountdown = !adShowing ? document.querySelector('.ytp-ad-timed-pie-countdown-container') : null;
-    const surveyQuestions = (!adShowing && !pieCountdown) ? document.querySelector('.ytp-ad-survey-questions') : null;
-    const isInAd = !!(adShowing || pieCountdown || surveyQuestions);
-    const adVideo = document.querySelector('#movie_player video.html5-main-video, #ytd-player video.html5-main-video, #song-video video.html5-main-video');
+    const player = _getPlayerEl();
+    const video = _getMainVideo(player);
 
-    if (!isInAd) {
-        if (_lastAdState && adVideo) {
-            if (_playerMutedBeforeAd === false) _clickUnmute();
-            if (adVideo.playbackRate !== _preAdPlaybackRate) adVideo.playbackRate = _preAdPlaybackRate;
-            _playerMutedBeforeAd = null;
+    if (!_adPlaying(player)) {
+        if (_lastAdState) _restoreAfterAd(player, video);
+        else if (video && video.playbackRate > 0 && video.playbackRate < 16) _contentRate = video.playbackRate;
+        _lastAdState = false;
+        // A survey / "ad ends in" countdown node can linger outside an ad. 3.x counted it as an ad
+        // and seeked the REAL video to its end at 16x, muted. Here: press a visible skip button, nothing else.
+        if (player) {
+            const overlay = player.querySelector('.ytp-ad-timed-pie-countdown-container, .ytp-ad-survey-questions');
+            if (_visible(overlay)) { const b = player.querySelector(AD_SKIP_SELECTOR); if (_visible(b)) { try { b.click(); } catch (e) {} } }
         }
-        _lastAdState = false; return;
+        return;
     }
 
-    if (!_lastAdState && adVideo) {
-        if (_playerMutedBeforeAd === null) {
-            _playerMutedBeforeAd = _isMutedViaButton();
-            if (_playerMutedBeforeAd === null) _playerMutedBeforeAd = adVideo.muted;
-            _preAdPlaybackRate = adVideo.playbackRate;
-        }
+    if (!_lastAdState) {
+        let muted = _isMutedViaButton();
+        if (muted === null && video) muted = video.muted;
+        _preAd = { muted: muted, volume: video ? video.volume : 1 };
     }
+    _muteForAd(player, video);
+    if (SUITE_SETTINGS.adSpeedUp && video) video.playbackRate = 16;
 
-    if (!ENV.isYouTubeMobile) { _clickMute(); if (adVideo && !adVideo.muted) { adVideo.muted = true; adVideo.volume = 0; } }
-    if (SUITE_SETTINGS.adSpeedUp && adVideo) adVideo.playbackRate = 16;
-
-    const skipButton = document.querySelector(
-        '.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, ' +
-        'button.ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, ' +
-        'button[class*="ytp-ad-skip"], .ytp-ad-skip-button-text'
-    );
-
+    const skipButton = (player || document).querySelector(AD_SKIP_SELECTOR);
+    const dur = video ? video.duration : NaN;
     if (skipButton) {
         skipButton.click();
-        if (adVideo && adVideo.duration && adVideo.currentTime > 0.5) adVideo.currentTime = adVideo.duration;
+        if (video && isFinite(dur) && dur > 0 && video.currentTime > 0.5) video.currentTime = dur;
         if (!_lastAdState) {
             try {
                 if (!_cachedPlayerEl) _cachedPlayerEl = document.querySelector('#ytd-player');
-                const player = (ENV.isYouTubeMobile || ENV.isYouTubeMusic) ? document.querySelector('#movie_player') : (_cachedPlayerEl && _cachedPlayerEl.getPlayer ? _cachedPlayerEl.getPlayer() : null);
-                if (player && !ENV.isYouTubeMusic) {
-                    const vd = player.getVideoData(); const start = Math.floor(player.getCurrentTime());
+                const api = (ENV.isYouTubeMobile || ENV.isYouTubeMusic) ? document.querySelector('#movie_player') : (_cachedPlayerEl && _cachedPlayerEl.getPlayer ? _cachedPlayerEl.getPlayer() : null);
+                if (api && !ENV.isYouTubeMusic) {
+                    const vd = api.getVideoData(); const start = Math.floor(api.getCurrentTime());
                     if (_cachedPlayerEl && _cachedPlayerEl.loadVideoWithPlayerVars) _cachedPlayerEl.loadVideoWithPlayerVars({ videoId: vd.video_id, start: start });
                     else if (_cachedPlayerEl && _cachedPlayerEl.loadVideoByPlayerVars) _cachedPlayerEl.loadVideoByPlayerVars({ videoId: vd.video_id, start: start });
                 }
             } catch (e) {}
         }
-    } else if (adVideo && adVideo.duration) adVideo.currentTime = adVideo.duration;
+    } else if (video && isFinite(dur) && dur > 0) video.currentTime = dur;
     _lastAdState = true;
 }
 
-function closeAdOverlays() {
-    const containers = document.querySelectorAll('ytd-popup-container'); let removed = false;
-    for (let i = containers.length; i--;) {
-        if (containers[i].querySelector('a[href="/premium"]') || containers[i].querySelector('.ytd-enforcement-message-view-model')) { containers[i].remove(); removed = true; }
-    }
-    if (removed) {
-        const bds = document.getElementsByTagName('tp-yt-iron-overlay-backdrop');
-        for (let j = bds.length; j--;) { bds[j].className = ''; bds[j].removeAttribute('opened'); bds[j].remove(); }
-        const vid = document.querySelector('video.html5-main-video'); if (vid && vid.paused) try { vid.play(); } catch (e) {}
-    }
+// React the moment the player flips into/out of an ad instead of waiting for the next poll.
+let _adClassObserver = null, _adObservedPlayer = null;
+function watchAdClass() {
+    const p = _getPlayerEl();
+    if (!p || p === _adObservedPlayer) return;
+    if (_adClassObserver) _adClassObserver.disconnect();
+    _adObservedPlayer = p;
+    _adClassObserver = new MutationObserver(function () { if (_adPlaying(p) !== _lastAdState) { try { skipVideoAd(); } catch (e) {} } });
+    _adClassObserver.observe(p, { attributes: true, attributeFilter: ['class'] });
 }
 
-function dismissStillWatching() {
-    const confirmBtn = document.querySelector('yt-confirm-dialog-renderer #confirm-button button, .yt-confirm-dialog-renderer #confirm-button yt-button-shape button');
-    if (confirmBtn) { confirmBtn.click(); const vid = document.querySelector('video.html5-main-video'); if (vid && vid.paused) try { vid.play(); } catch (e) {} }
+// ---------- Anti-adblock / Premium nag dialogs ----------
+// Remove that dialog and the dimming backdrop it opened, nothing else. 3.x removed the whole
+// <ytd-popup-container> (it hosts every menu and dialog; none opened again until a reload) and
+// deleted the backdrop of ANY modal (Share, Report...), restarting a video the user had paused.
+const NAG_INSIDE = 'ytd-enforcement-message-view-model, .ytd-enforcement-message-view-model, a[href="/premium"]';
+let _nagBackdropUntil = 0;
+function _removeBackdrops() {
+    const bds = document.querySelectorAll('tp-yt-iron-overlay-backdrop');
+    for (let j = 0; j < bds.length; j++) { bds[j].removeAttribute('opened'); bds[j].remove(); }
+}
+function removeNagDialogs() {
+    const dialogs = document.querySelectorAll('tp-yt-paper-dialog');
+    let removed = false;
+    for (let i = 0; i < dialogs.length; i++) {
+        const d = dialogs[i];
+        if (!d.querySelector(NAG_INSIDE)) continue;
+        try { if (typeof d.close === 'function') d.close(); } catch (e) {}
+        d.remove(); removed = true;
+    }
+    if (!removed) { if (Date.now() < _nagBackdropUntil) _removeBackdrops(); return false; }
+    _removeBackdrops();
+    _nagBackdropUntil = Date.now() + 2000;          // the backdrop can arrive just after its dialog
+    if (location.pathname === '/watch') {           // the nag pauses playback
+        const v = _getMainVideo(_getPlayerEl());
+        if (v && v.paused) { try { const pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} }
+    }
+    return true;
+}
+
+// ---------- "Still watching?" (YouTube) / "Are you there?" (YouTube Music) ----------
+// 3.x hid every <yt-confirm-dialog-renderer> and clicked its confirm button on every tick, so
+// clicking "Unsubscribe" or "Delete playlist" confirmed itself, invisibly.
+// 1) Prevention (youtube-classic): the prompt comes after a long stretch without input. A key-up
+//    of an unbound key (keyCode 143) once a minute keeps YouTube's activity timer fresh.
+// 2) Fallback (idea: YouTube NonStop): answer a prompt only if it opened while you were idle,
+//    has no Cancel button, sits on a watch page and paused the video. A dialog you opened
+//    yourself follows your click by milliseconds, and real questions always offer Cancel.
+let _lastUserInput = Date.now(), _lastUserInputTarget = null;
+['mousedown', 'pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function (t) {
+    document.addEventListener(t, function (e) {
+        if (!e.isTrusted) return;
+        _lastUserInput = Date.now(); _lastUserInputTarget = e.target;
+    }, { capture: true, passive: true });
+});
+setInterval(function () {
+    try { document.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, keyCode: 143, which: 143 })); } catch (e) {}
+}, 60000);
+
+const STILL_WATCHING_IDLE_MS = 5000;
+const _swState = new WeakMap();                     // renderer -> { idle, done } for its current opening
+function _swJudge() { return { idle: Date.now() - _lastUserInput >= STILL_WATCHING_IDLE_MS, done: false }; }
+const _SW_SEL = 'yt-confirm-dialog-renderer, ytmusic-you-there-renderer';
+document.addEventListener('yt-popup-opened', function (e) {
+    // YouTube fires this on the popup's renderer (lumynou5 relies on that); look inside in case it
+    // ever comes from the dialog wrapper instead.
+    const t = e.target;
+    if (!t || t.nodeType !== 1) return;
+    const r = t.matches(_SW_SEL) ? t : t.querySelector(_SW_SEL);
+    if (r) _swState.set(r, _swJudge());
+}, true);
+
+function handleStillWatching() {
+    if (location.pathname !== '/watch') return;
+    const rs = document.querySelectorAll(_SW_SEL);
+    for (let i = 0; i < rs.length; i++) {
+        const r = rs[i];
+        let st = _swState.get(r);
+        if (!_visible(r)) { if (st) _swState.delete(r); continue; }   // closed: the next opening is judged afresh
+        if (!st) { st = _swJudge(); _swState.set(r, st); }            // judged once, at first sight
+        if (st.done || !st.idle) continue;
+        if (_visible(r.querySelector('#cancel-button button, #cancel-button a, #cancel-button yt-button-shape'))) continue;
+        const video = _getMainVideo(_getPlayerEl());
+        if (!video || !video.paused) continue;
+        const yes = r.querySelector('#confirm-button button, #confirm-button a, button');
+        if (!yes) continue;
+        st.done = true;
+        try { yes.click(); } catch (e) {}
+        try { const pr = video.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
+    }
 }
 
 function removeReelAds() { const parent = document.querySelector('ytd-reel-video-renderer'); if (parent && parent.querySelector('.ytd-ad-slot-renderer')) parent.remove(); }
 
 let _adCheckInterval = null, _adIdleTicks = 0;
 function adCheckTick() {
-    try { skipVideoAd(); } catch (e) {} try { closeAdOverlays(); } catch (e) {} try { dismissStillWatching(); } catch (e) {}
+    try { watchAdClass(); } catch (e) {}
+    try { skipVideoAd(); } catch (e) {} try { removeNagDialogs(); } catch (e) {} try { handleStillWatching(); } catch (e) {}
     if (_lastAdState) _adIdleTicks = 0; else _adIdleTicks++;
     const nextInterval = _adIdleTicks < 20 ? 500 : (_adIdleTicks < 60 ? 1000 : 2000);   // adaptive polling
     clearTimeout(_adCheckInterval); _adCheckInterval = setTimeout(adCheckTick, nextInterval);
 }
+// After an SPA navigation the next video may start with an ad: poll fast again.
+function kickAdCheck() { _adIdleTicks = 0; clearTimeout(_adCheckInterval); _adCheckInterval = setTimeout(adCheckTick, 250); }
 
+const _DIALOG_SEL = 'tp-yt-paper-dialog, yt-confirm-dialog-renderer, ytd-enforcement-message-view-model, .ytd-enforcement-message-view-model, ytmusic-you-there-renderer';
 function initUnifiedYTObserver() {
     let homeTimer = null;
     registerMutationCallback(function (mutations) {
-        // (a) enforcement popups / backdrops
-        for (let i = 0; i < mutations.length; i++) {
+        // (a) dialogs (nag, "Still watching?"): only look when a dialog-ish node arrived
+        let dialogSeen = false;
+        for (let i = 0; i < mutations.length && !dialogSeen; i++) {
             const added = mutations[i].addedNodes;
             for (let j = 0; j < added.length; j++) {
                 const node = added[j];
                 if (node.nodeType !== 1) continue;
-                if (node.querySelector) {
-                    const popup = node.querySelector('.ytd-enforcement-message-view-model');
-                    if (popup && popup.parentNode) {
-                        popup.parentNode.remove();
-                        const bds = document.getElementsByTagName('tp-yt-iron-overlay-backdrop');
-                        for (let k = bds.length; k--;) bds[k].remove();
-                        const vid = document.querySelector('video.html5-main-video');
-                        if (vid && vid.paused) try { vid.play(); } catch (e) {}
-                    }
-                }
-                if (node.tagName === 'TP-YT-IRON-OVERLAY-BACKDROP') {
-                    node.remove();
-                    const vid2 = document.querySelector('video.html5-main-video');
-                    if (vid2 && vid2.paused) try { vid2.play(); } catch (e) {}
-                }
+                if ((node.tagName === 'TP-YT-IRON-OVERLAY-BACKDROP' && Date.now() < _nagBackdropUntil) ||
+                    (node.matches && node.matches(_DIALOG_SEL)) || (node.querySelector && node.querySelector(_DIALOG_SEL))) { dialogSeen = true; break; }
             }
         }
+        if (dialogSeen) { try { removeNagDialogs(); } catch (e) {} try { handleStillWatching(); } catch (e) {} }
         // (b) keep the search-home block alive if YouTube re-renders the page
-        if (SUITE_SETTINGS.searchAsHome && location.pathname === '/') {
+        if (SEARCH_HOME_HERE && SUITE_SETTINGS.searchAsHome && location.pathname === '/') {
             if (homeTimer) clearTimeout(homeTimer);
             homeTimer = setTimeout(function () { homeTimer = null; applySearchHome(); }, 200);
         }
@@ -1597,9 +1986,12 @@ function observeScrollElements() {
 
 
 // ============================================================
-// AUTOPLAY-NEXT OFF + HOVER-PREVIEW PAUSE
-// (idea: lumynou5/YouTube Disable Autoplaying). We do NOT delete the preview player: the author
-// found that makes YouTube think a video is playing and pollutes watch history. We only pause it.
+// AUTOPLAY-NEXT OFF + PREVIEW / TRAILER PAUSE   (idea: lumynou5, "YouTube Disable Autoplaying")
+// Hover previews are hidden by CSS, and a video that still starts inside one is paused. lumynou5
+// removes #video-preview outright; pausing also survives YouTube re-creating the element.
+// Channel trailers and the "Join" membership-offer video autoplay with sound: paused as well,
+// unless you started them yourself: a click or key on THAT player in the last 1.5 s. (Any input
+// would not do: the click that opened the channel or the Join dialog comes just before autoplay.)
 // ============================================================
 function disableAutoplayNext() {
     if (!SUITE_SETTINGS.disableAutoplay || location.pathname !== '/watch') return;
@@ -1608,27 +2000,42 @@ function disableAutoplayNext() {
 }
 
 document.addEventListener('play', function (e) {
-    if (!SUITE_SETTINGS.hoverPreviewBlock) return;
     const v = e.target;
-    if (v && v.tagName === 'VIDEO' && v.closest && v.closest('ytd-video-preview, ytd-moving-thumbnail-renderer')) {
+    if (!v || v.tagName !== 'VIDEO' || !v.closest) return;
+    if (SUITE_SETTINGS.hoverPreviewBlock && v.closest('ytd-video-preview, ytd-moving-thumbnail-renderer, #video-preview')) {
         try { v.pause(); } catch (err) {}
+        return;
     }
+    if (!SUITE_SETTINGS.disableAutoplay && !SUITE_SETTINGS.hoverPreviewBlock) return;
+    const box = v.closest('ytd-channel-video-player-renderer, #c4-player, ytd-player[context*="CHANNEL_TRAILER"], ytd-sponsorships-offer-renderer');
+    if (!box) return;
+    const t = _lastUserInputTarget;
+    const startedByYou = Date.now() - _lastUserInput < 1500 && t && t.nodeType === 1 && box.contains(t);
+    if (!startedByYou) { try { v.pause(); } catch (err) {} }
 }, true);
 
 
 // ============================================================
 // MODULE 8: PRODUCTIVITY (speed / theater / fullscreen)
 // ============================================================
+// None of these apply to YouTube Music: songs at 1.5x, or a music page thrown into fullscreen,
+// are never what you want.
 let _speedApplied = false;
 function applyDefaultSpeed() {
-    if (_speedApplied || location.pathname !== '/watch') return;
-    const vid = document.querySelector('video.html5-main-video'); if (!vid) return;
+    if (_speedApplied || location.pathname !== '/watch' || ENV.isYouTubeMusic) return;
     const ts = SUITE_SETTINGS.defaultSpeed || 1.0;
-    if (ts !== 1.0 && vid.readyState >= 1 && !document.querySelector('.ad-showing')) { vid.playbackRate = ts; _speedApplied = true; }
+    if (ts === 1.0) return;
+    const player = _getPlayerEl();
+    if (_adPlaying(player)) return;
+    const vid = _getMainVideo(player); if (!vid || vid.readyState < 1) return;
+    // Through the player API first, so YouTube's own speed menu shows (and keeps) the value.
+    try { if (player && typeof player.setPlaybackRate === 'function') player.setPlaybackRate(ts); } catch (e) {}
+    if (vid.playbackRate !== ts) vid.playbackRate = ts;
+    _speedApplied = true;
 }
 
 function applyAutoTheater() {
-    if (!SUITE_SETTINGS.autoTheater || location.pathname !== '/watch') return;
+    if (!SUITE_SETTINGS.autoTheater || location.pathname !== '/watch' || ENV.isYouTubeMusic) return;
     const wf = document.querySelector('ytd-watch-flexy');
     if (wf && !wf.hasAttribute('theater') && !wf.hasAttribute('fullscreen')) { const btn = document.querySelector('.ytp-size-button'); if (btn) btn.click(); }
 }
@@ -1640,9 +2047,9 @@ const _FULLSCREEN_MAX_RETRIES = 8;
 function _isFs() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
 
 function applyAutoFullscreen() {
-    if (!SUITE_SETTINGS.autoFullscreen || location.pathname !== '/watch') return;
+    if (!SUITE_SETTINGS.autoFullscreen || location.pathname !== '/watch' || ENV.isYouTubeMusic || IN_FRAME) return;
     if (_fullscreenApplied) return;
-    if (document.querySelector('.ad-showing')) return;
+    if (_adPlaying(_getPlayerEl())) return;
     if (_isFs()) { _fullscreenApplied = true; return; }
 
     const player = document.querySelector('#movie_player');
@@ -1729,25 +2136,34 @@ function destroyRemainingTime() {
 // MODULE 10: FOCUS MODE
 // ============================================================
 function applyFocusMode() {
-    document.documentElement.classList.toggle('pyt-focus-mode', !!SUITE_SETTINGS.focusMode);
+    _setRootClass('pyt-focus-mode', !!SUITE_SETTINGS.focusMode);
 }
 
 // --- YouTube-only shortcuts (Alt+F focus, Alt+1..4 speed) ---
 const SPEED_MAP = { '1': 1, '2': 1.5, '3': 2, '4': 3 };
 function handleYTKeys(e) {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+    const t = e.target || {};
+    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return;
+    if (!e.altKey || e.ctrlKey || e.metaKey) return;
 
-    if (e.altKey && (e.key === 'f' || e.key === 'F')) {
+    if (_keyIs(e, 'f')) {
         e.preventDefault();
         SUITE_SETTINGS.focusMode = !SUITE_SETTINGS.focusMode;
         _saveSettings(SUITE_SETTINGS);
         applyFocusMode();
         return;
     }
-    if (e.altKey && SPEED_MAP[e.key] && location.pathname === '/watch') {
+    if (location.pathname !== '/watch') return;
+    for (const k in SPEED_MAP) {
+        if (!_keyIs(e, k)) continue;
         e.preventDefault();
-        const vid = document.querySelector('video.html5-main-video');
-        if (vid) { vid.playbackRate = SPEED_MAP[e.key]; SUITE_SETTINGS.defaultSpeed = SPEED_MAP[e.key]; _saveSettings(SUITE_SETTINGS); }
+        const player = _getPlayerEl();
+        const vid = _getMainVideo(player);
+        if (vid) {
+            try { if (player && typeof player.setPlaybackRate === 'function') player.setPlaybackRate(SPEED_MAP[k]); } catch (err) {}
+            vid.playbackRate = SPEED_MAP[k]; SUITE_SETTINGS.defaultSpeed = SPEED_MAP[k]; _saveSettings(SUITE_SETTINGS);
+        }
+        return;
     }
 }
 
@@ -1773,12 +2189,13 @@ function startAllYTSystems() {
     adCheckTick();
     initUnifiedYTObserver();
     setInterval(function () { _idle(removeReelAds); }, 3000);
-    setInterval(applySearchHome, 1000);   // keeps class/overlay in sync with the URL
+    if (SEARCH_HOME_HERE) setInterval(applySearchHome, 1000);   // keeps class/overlay in sync with the URL
 
     fixWatchPageScroll(); observeScrollElements(); applyFocusMode(); applySearchHome();
 
     function onNavigate() {
         fixWatchPageScroll();
+        kickAdCheck();
         _speedApplied = false; _fullscreenApplied = false; _fullscreenRetryCount = 0;
         if (_fullscreenRetryTimer) { clearTimeout(_fullscreenRetryTimer); _fullscreenRetryTimer = null; }
         destroyRemainingTime();
@@ -1810,7 +2227,7 @@ else startAllYTSystems();
 // ============================================================
 // MODULE 2: YOUTUBE OLD STYLE UI (Non-Rounded Design v6.1.2)
 // ============================================================
-if (ENV.isYouTubeDesktop) {
+if (ENV.isYouTubeDesktop && !IN_FRAME) {
 _safeRun('Module2:YouTubeOldStyle', function () {
 
 const ATTRS = ["darker-dark-theme", "darker-dark-theme-deprecate", "refresh"];
@@ -1860,10 +2277,22 @@ class YTP {
         }
         return this.mergeDeep(target, ...sources);
     }
-    static onNewScript(mutations) { for (const mut of mutations) { for (const node of mut.addedNodes) { YTP.bruteforce(); } } }
+    // Once per mutation batch: 3.x re-merged the whole config once per ADDED NODE, i.e.
+    // thousands of deep merges while YouTube builds its page.
+    static onNewScript(mutations) { for (const mut of mutations) { if (mut.addedNodes.length) { YTP.bruteforce(); return; } } }
     static start() { this.observer.observe(document, { childList: true, subtree: true }); }
     static stop() { this.observer.disconnect(); }
-    static bruteforce() { if (!window.yt || !window.yt.config_) return; this.mergeDeep(window.yt.config_, this._config); }
+    static _plyrDone = false;
+    static bruteforce() {
+        if (!window.yt || !window.yt.config_) return;
+        // Player flags can only be computed once yt.config_ exists. 3.x tried once at
+        // document-start, when it never does, so they were never applied.
+        if (!this._plyrDone && window.yt.config_.WEB_PLAYER_CONTEXT_CONFIGS) {
+            this._plyrDone = true;
+            try { this.setPlyrFlags(PLYRFLAGS); } catch (e) {}
+        }
+        this.mergeDeep(window.yt.config_, this._config);
+    }
     static setCfgMulti(configs) { this.mergeDeep(this._config, configs); }
     static setExpMulti(exps) { if (!("EXPERIMENT_FLAGS" in this._config)) this._config.EXPERIMENT_FLAGS = {}; this.mergeDeep(this._config.EXPERIMENT_FLAGS, exps); }
     static decodePlyrFlags(flags) { const obj = {}, d = flags.split("&"); for (let i = 0; i < d.length; i++) { const f = d[i].split("="); obj[f[0]] = f[1]; } return obj; }
@@ -1873,6 +2302,7 @@ class YTP {
         const cc = window.yt.config_.WEB_PLAYER_CONTEXT_CONFIGS;
         if (!("WEB_PLAYER_CONTEXT_CONFIGS" in this._config)) this._config.WEB_PLAYER_CONTEXT_CONFIGS = {};
         for (const cfg in cc) {
+            if (!cc[cfg] || typeof cc[cfg].serializedExperimentFlags !== 'string') continue;
             const df = this.decodePlyrFlags(cc[cfg].serializedExperimentFlags);
             this.mergeDeep(df, flags);
             this._config.WEB_PLAYER_CONTEXT_CONFIGS[cfg] = { serializedExperimentFlags: this.encodePlyrFlags(df) };
@@ -1885,7 +2315,7 @@ window.addEventListener("yt-page-data-updated", function tmp() {
     for (let i = 0; i < ATTRS.length; i++) document.documentElement.removeAttribute(ATTRS[i]);
     window.removeEventListener("yt-page-data-updated", tmp);
 });
-YTP.start(); YTP.setCfgMulti(CONFIGS); YTP.setExpMulti(EXPFLAGS); YTP.setPlyrFlags(PLYRFLAGS);
+YTP.start(); YTP.setCfgMulti(CONFIGS); YTP.setExpMulti(EXPFLAGS);   // player flags: see bruteforce()
 
 // Own <style> so it is independent of the suite's other style elements
 const oldStyleEl = document.createElement('style');
@@ -1893,22 +2323,10 @@ oldStyleEl.id = '__pyt_old_style_ui';
 oldStyleEl.textContent = 'html[dark]{--yt-spec-general-background-a:#181818!important;--yt-spec-general-background-b:#0f0f0f!important;--yt-spec-brand-background-primary:rgba(33,33,33,0.98)!important;--yt-spec-brand-background-solid:#272727!important;--yt-spec-10-percent-layer:rgba(255,255,255,0.1)!important}html:not([dark]){--yt-spec-general-background-a:#f9f9f9!important;--yt-spec-general-background-b:#f1f1f1!important;--yt-spec-brand-background-primary:rgba(255,255,255,0.98)!important;--yt-spec-brand-background-solid:#fff!important;--yt-spec-10-percent-layer:rgba(0,0,0,0.1)!important}ytd-masthead{background:var(--yt-spec-brand-background-solid)!important}ytd-app{background:var(--yt-spec-general-background-a)!important}#background.ytd-masthead,ytd-mini-guide-renderer,ytd-mini-guide-entry-renderer,#endpoint.yt-simple-endpoint.ytd-guide-entry-renderer.style-scope{background-color:var(--yt-spec-brand-background-solid)!important}#cinematics.ytd-watch-flexy{display:none!important}.style-scope.ytd-rich-item-renderer,ytd-thumbnail-overlay-toggle-button-renderer.style-scope.ytd-thumbnail{border-radius:2px!important}ytd-thumbnail[size="large"] a.ytd-thumbnail,ytd-thumbnail[size="large"]::before,ytd-thumbnail[size="medium"] a.ytd-thumbnail,ytd-thumbnail[size="medium"]::before{border-radius:0!important}#container.ytd-searchbox,.ytSearchboxComponentInputBox{border-radius:2px 0 0 2px!important}#search-icon-legacy.ytd-searchbox,.ytSearchboxComponentSearchButton{border-radius:0 2px 2px 0!important}yt-chip-cloud-chip-renderer{height:32px!important;border-radius:16px!important}ytd-menu-popup-renderer,.ytSheetViewModelContextual{border-radius:2px!important}#tooltip.tp-yt-paper-tooltip,.ytp-settings-menu{border-radius:2px!important}.ytp-videowall-still-image,ytd-multi-page-menu-renderer,#ytd-player.ytd-watch-flexy{border-radius:0!important}ytd-live-chat-frame[rounded-container],iframe.style-scope.ytd-live-chat-frame{border-radius:0!important}ytd-engagement-panel-section-list-renderer{border-radius:0!important}ytd-playlist-panel-renderer[modern-panels]:not([within-miniplayer]) #container.ytd-playlist-panel-renderer{border-radius:0!important}.yt-spec-button-shape-next--size-m{border-radius:2px!important;text-transform:uppercase!important}.yt-spec-button-shape-next--mono.yt-spec-button-shape-next--filled{border-radius:2px!important;text-transform:uppercase!important}#subscribe-button ytd-subscribe-button-renderer button{background:#ff0000!important;border-radius:2px!important;text-transform:uppercase!important}yt-interaction.ytd-guide-entry-renderer,ytd-guide-entry-renderer,ytd-mini-guide-entry-renderer{border-radius:0!important}ytd-guide-entry-renderer[guide-refresh]{width:100%!important}.ytp-progress-bar .ytp-scrubber-button{opacity:0!important}.ytp-progress-bar:hover .ytp-scrubber-button{opacity:1!important}.ytp-cairo-refresh-signature-moments .ytp-play-progress,.ytp-play-progress,.html5-play-progress,.YtProgressBarLineProgressBarPlayedRefresh{background:#ff0000!important}.ytp-fine-scrubbing-container{display:none!important}#background.ytd-masthead{opacity:1!important}';
 _appendToHead(oldStyleEl);
 
-function restoreTrending() {
-    try {
-        const d = { "navigationEndpoint": { "commandMetadata": { "webCommandMetadata": { "url": "/feed/explore", "webPageType": "WEB_PAGE_TYPE_BROWSE", "apiUrl": "/youtubei/v1/browse" } }, "browseEndpoint": { "browseId": "FEtrending" } }, "icon": { "iconType": "EXPLORE" }, "formattedTitle": { "simpleText": "Explore" }, "accessibility": { "accessibilityData": { "label": "Explore" } }, "isPrimary": true };
-        const g = document.querySelector('#items > ytd-guide-entry-renderer:nth-child(2)'); if (g) g.data = d;
-        const m = document.querySelector('#items > ytd-mini-guide-entry-renderer:nth-child(2)'); if (m) m.data = d;
-    } catch (e) {}
-}
-function waitForElm(sel) {
-    return new Promise(function (resolve) {
-        if (document.querySelector(sel)) return resolve();
-        const obs = new MutationObserver(function () { if (document.querySelector(sel)) { resolve(); obs.disconnect(); } });
-        obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
-    });
-}
-waitForElm("#items.ytd-guide-section-renderer").then(restoreTrending);
-waitForElm("#items.ytd-mini-guide-section-renderer").then(restoreTrending);
+// (3.x also overwrote the 2nd guide entry with "Explore" -> FEtrending. YouTube retired the
+// Trending page in 2025, and the 2nd entry is not always Shorts: for some accounts it replaced
+// Subscriptions. Removed, together with its waitForElm(), which failed at document-start when
+// there was no root to observe.)
 
 const abtnconfig = { unsegmentLikeButton: false, noFlexibleItems: true };
 function updateBtns() {
@@ -1950,7 +2368,16 @@ const SB_CATS = {
 };
 const SB_LABEL = { sponsor: 'sponsor', selfpromo: 'self-promo', interaction: 'reminder', intro: 'intro', outro: 'outro', preview: 'preview', music_offtopic: 'non-music', filler: 'filler' };
 
-const sb = { vid: null, catsKey: null, segs: [], skipped: new Set(), bound: new WeakSet(), warned: false };
+// raw = segments as received; segs = the usable, merged list for the current video length
+const sb = { vid: null, catsKey: null, raw: [], segs: [], durKey: 0, skipped: new Set(), bound: new WeakSet(), warned: false };
+
+// Simple Sponsor Skipper sends the category list in random order, so the request URL is not
+// the same fixed string for every video and every user of the script.
+function sbShuffled(list) {
+    const a = list.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+}
 
 async function sbHashPrefix(text) {
     const buf = new TextEncoder().encode(text);
@@ -1964,11 +2391,14 @@ function sbVideoId() {
     return m ? m[1] : null;
 }
 
-function sbNormalize(list) {
+// videoDuration = the video's length when the segment was submitted. If the video was edited or
+// re-cut since, its timestamps point at the wrong moments (the official extension drops those too).
+function sbNormalize(list, duration) {
     const a = list.filter(function (s) {
         return s && Array.isArray(s.segment) && s.segment.length === 2 &&
             isFinite(s.segment[0]) && isFinite(s.segment[1]) && s.segment[1] > s.segment[0] &&
-            (s.votes == null || s.votes > -2) && (!s.actionType || s.actionType === 'skip');
+            (s.votes == null || s.votes > -2) && (!s.actionType || s.actionType === 'skip') &&
+            !(duration > 0 && s.videoDuration > 0 && Math.abs(s.videoDuration - duration) > 3);
     }).map(function (s) {
         return { start: s.segment[0], end: s.segment[1], cat: s.category, id: s.UUID || (s.segment[0] + '-' + s.segment[1]) };
     }).sort(function (x, y) { return x.start - y.start; });
@@ -1994,9 +2424,12 @@ function sbToast(text) {
 }
 
 function sbOnTime(e) {
-    if (!SUITE_SETTINGS.sponsorBlock || !sb.segs.length) return;
+    if (!SUITE_SETTINGS.sponsorBlock || !sb.raw.length) return;
     const v = e.target;
     if (v.paused || document.querySelector('.ad-showing')) return;
+    // The real length is only known once metadata is in: (re)build the usable list then.
+    const d = v.duration;
+    if (isFinite(d) && d > 0 && sb.durKey !== Math.round(d)) { sb.durKey = Math.round(d); sb.segs = sbNormalize(sb.raw, d); }
     const t = v.currentTime;
     for (let i = 0; i < sb.segs.length; i++) {
         const s = sb.segs[i];
@@ -2017,22 +2450,28 @@ function sbBind() {
 }
 
 async function sbLoad() {
-    if (!SUITE_SETTINGS.sponsorBlock) { sb.segs = []; sb.vid = null; return; }
+    if (!SUITE_SETTINGS.sponsorBlock) { sb.raw = []; sb.segs = []; sb.vid = null; return; }
     const id = sbVideoId();
     const catsKey = SUITE_SETTINGS.sbCategories in SB_CATS ? SUITE_SETTINGS.sbCategories : 'recommended';
-    if (!id) { sb.segs = []; sb.vid = null; return; }
+    if (!id) { sb.raw = []; sb.segs = []; sb.vid = null; return; }
     if (id === sb.vid && catsKey === sb.catsKey) { sbBind(); return; }
-    sb.vid = id; sb.catsKey = catsKey; sb.segs = []; sb.skipped.clear();
+    sb.vid = id; sb.catsKey = catsKey; sb.raw = []; sb.segs = []; sb.durKey = 0; sb.skipped.clear();
     sbBind();
     try {
         const prefix = await sbHashPrefix(id);
-        const url = SB_API + prefix + '?categories=' + encodeURIComponent(JSON.stringify(SB_CATS[catsKey]));
+        const url = SB_API + prefix + '?categories=' + encodeURIComponent(JSON.stringify(sbShuffled(SB_CATS[catsKey])));
         const r = await fetch(url, { headers: { 'Accept': 'application/json' }, credentials: 'omit', referrerPolicy: 'no-referrer' });
         if (sb.vid !== id) return;                       // navigated away while waiting
         if (!r.ok) return;                               // 404 = nothing submitted for this video
         const data = await r.json();
         const entry = Array.isArray(data) ? data.find(function (x) { return x && x.videoID === id; }) : null;
-        if (entry && Array.isArray(entry.segments)) sb.segs = sbNormalize(entry.segments);
+        if (entry && Array.isArray(entry.segments)) {
+            sb.raw = entry.segments;
+            const v = document.querySelector('video.html5-main-video');
+            const d = v ? v.duration : NaN;
+            sb.durKey = isFinite(d) && d > 0 ? Math.round(d) : 0;
+            sb.segs = sbNormalize(sb.raw, sb.durKey ? d : 0);
+        }
         sbBind();
     } catch (e) {
         if (!sb.warned) { sb.warned = true; console.warn('[PrivacySuite] SponsorBlock lookup failed (network/CSP):', e); }
