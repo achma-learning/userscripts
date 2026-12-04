@@ -2,7 +2,7 @@
 // @name         google-custom
 // @namespace    google-custom
 // @description  v4 minimalist + power-user suite: Google anti-tracking + cleanURL + endless scroll + search blocklist + YouTube old-UI + anti-shorts + hardened ad skip/mute/speed + age bypass + region setter + grid + focus mode + remaining time + playback resume + Drive/Gmail link unwrap
-// @version      4.3.1
+// @version      4.3.2
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=YouTube.com
 // @license      MIT
 // @run-at       document-start
@@ -238,6 +238,21 @@
  * ║  FEATURE:   Hover Preview Blocker (enhanced)                    ║
  * ║  FEATURE:   Settings Panel (Ctrl+?) + Floating Gear Button      ║
  * ╚══════════════════════════════════════════════════════════════════╝
+ *
+ * v4.3.2 — YouTube dialog fixes (ported from the Privacy Suite v4.1.0):
+ *
+ *  FIXED   — "Still watching?" handling hid AND auto-clicked every confirm
+ *            dialog, so Unsubscribe / Delete playlist / Clear history
+ *            confirmed themselves, invisibly. Now a once-a-minute activity
+ *            pulse prevents the prompt, and only a prompt that opened while
+ *            you were idle, paused the video and has no Cancel button is
+ *            answered.
+ *  FIXED   — Nag removal deleted YouTube's whole <ytd-popup-container> (no
+ *            menu or dialog opened again until a reload) and removed the
+ *            backdrop of ANY modal (Share, Report...) while restarting a
+ *            video you had paused. Now only the anti-adblock / Premium
+ *            dialog and its backdrop go.
+ *  FIXED   — The settings panel title still said v4.3.0.
  *
  * v4.3.1 — Bug fixes (ported from the Privacy Suite v4.0.0):
  *
@@ -870,7 +885,7 @@ function createSettingsPanel() {
     const panel = _el('div', { id: 'pyt-settings-panel' });
 
     // Header
-    panel.appendChild(_el('h2', { textContent: '\u26A1 google-custom v4.3.0' }));
+    panel.appendChild(_el('h2', { textContent: '\u26A1 google-custom v4.3.2' }));
 
     // --- Region & Search ---
     panel.appendChild(sectionTitle('Region & Search'));
@@ -1978,7 +1993,9 @@ ytCSS += 'ytd-watch-flexy[theater],ytd-watch-flexy[fullscreen]{overflow:visible!
 ytCSS += 'html[watch-active] body,html body.watch-active{overflow-y:auto!important}ytd-watch-flexy:not([theater]):not([fullscreen]){min-height:0!important}';
 
 // --- Still Watching popup ---
-ytCSS += 'yt-confirm-dialog-renderer[dialog-type="confirm-interrupt"],tp-yt-paper-dialog:has(yt-confirm-dialog-renderer){display:none!important}';
+// (Up to 4.3.1 this hid "tp-yt-paper-dialog:has(yt-confirm-dialog-renderer)". That selector matches
+// EVERY confirm dialog: Unsubscribe, Delete playlist, Clear history... "Still watching?" is now
+// handled in Module 4.)
 
 // --- Focus Mode CSS ---
 ytCSS += 'html.pyt-focus-mode ytd-watch-flexy #secondary.ytd-watch-flexy,html.pyt-focus-mode ytd-watch-flexy #related,html.pyt-focus-mode ytd-watch-next-secondary-results-renderer,html.pyt-focus-mode ytd-compact-video-renderer,html.pyt-focus-mode ytd-compact-radio-renderer{display:none!important}';
@@ -2152,52 +2169,113 @@ function skipVideoAd() {
     _lastAdState = true;
 }
 
-function closeAdOverlays() {
-    var containers = document.querySelectorAll('ytd-popup-container'); var removed = false;
-    for (var i = containers.length; i--;) { if (containers[i].querySelector('a[href="/premium"]') || containers[i].querySelector('.ytd-enforcement-message-view-model')) { containers[i].remove(); removed = true; } }
-    if (removed) { var bds = document.getElementsByTagName('tp-yt-iron-overlay-backdrop'); for (var j = bds.length; j--;) { bds[j].className = ''; bds[j].removeAttribute('opened'); bds[j].remove(); } var vid = document.querySelector('video.html5-main-video'); if (vid && vid.paused) try { vid.play(); } catch(e) {} }
+// ---------- Anti-adblock / Premium nag dialogs ----------
+// (Ported from the Privacy Suite 4.1.0.) Remove that dialog and the dimming backdrop it opened,
+// nothing else. Up to 4.3.1 this removed the whole <ytd-popup-container> (it hosts every menu and
+// dialog; none opened again until a reload) and deleted the backdrop of ANY modal (Share,
+// Report...), restarting a video the user had paused.
+const NAG_INSIDE = 'ytd-enforcement-message-view-model, .ytd-enforcement-message-view-model, a[href="/premium"]';
+let _nagBackdropUntil = 0;
+function _visible(el) { return !!(el && el.isConnected && (el.offsetWidth || el.offsetHeight || el.getClientRects().length)); }
+function _mainVideo() { return document.querySelector('#movie_player video.html5-main-video') || document.querySelector('video.html5-main-video'); }
+function _removeBackdrops() {
+    const bds = document.querySelectorAll('tp-yt-iron-overlay-backdrop');
+    for (let j = 0; j < bds.length; j++) { bds[j].removeAttribute('opened'); bds[j].remove(); }
+}
+function removeNagDialogs() {
+    const dialogs = document.querySelectorAll('tp-yt-paper-dialog');
+    let removed = false;
+    for (let i = 0; i < dialogs.length; i++) {
+        const d = dialogs[i];
+        if (!d.querySelector(NAG_INSIDE)) continue;
+        try { if (typeof d.close === 'function') d.close(); } catch (e) {}
+        d.remove(); removed = true;
+    }
+    if (!removed) { if (Date.now() < _nagBackdropUntil) _removeBackdrops(); return false; }
+    _removeBackdrops();
+    _nagBackdropUntil = Date.now() + 2000;          // the backdrop can arrive just after its dialog
+    if (location.pathname === '/watch') {           // the nag pauses playback
+        const v = _mainVideo();
+        if (v && v.paused) { try { const pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} }
+    }
+    return true;
 }
 
-function dismissStillWatching() {
-    var confirmBtn = document.querySelector('yt-confirm-dialog-renderer #confirm-button button, .yt-confirm-dialog-renderer #confirm-button yt-button-shape button');
-    if (confirmBtn) { confirmBtn.click(); var vid = document.querySelector('video.html5-main-video'); if (vid && vid.paused) try { vid.play(); } catch(e) {} }
+// ---------- "Still watching?" (YouTube) / "Are you there?" (YouTube Music) ----------
+// Up to 4.3.1 every <yt-confirm-dialog-renderer> was hidden and its confirm button clicked on every
+// tick, so clicking "Unsubscribe" or "Delete playlist" confirmed itself, invisibly.
+// 1) Prevention (youtube-classic): the prompt comes after a long stretch without input. A key-up
+//    of an unbound key (keyCode 143) once a minute keeps YouTube's activity timer fresh.
+// 2) Fallback (idea: YouTube NonStop): answer a prompt only if it opened while you were idle,
+//    has no Cancel button, sits on a watch page and paused the video. A dialog you opened
+//    yourself follows your click by milliseconds, and real questions always offer Cancel.
+let _lastUserInput = Date.now();
+['mousedown', 'pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(function (t) {
+    document.addEventListener(t, function (e) { if (e.isTrusted) _lastUserInput = Date.now(); }, { capture: true, passive: true });
+});
+setInterval(function () {
+    try { document.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, keyCode: 143, which: 143 })); } catch (e) {}
+}, 60000);
+
+const STILL_WATCHING_IDLE_MS = 5000;
+const _SW_SEL = 'yt-confirm-dialog-renderer, ytmusic-you-there-renderer';
+const _swState = new WeakMap();                     // renderer -> { idle, done } for its current opening
+function _swJudge() { return { idle: Date.now() - _lastUserInput >= STILL_WATCHING_IDLE_MS, done: false }; }
+document.addEventListener('yt-popup-opened', function (e) {
+    // YouTube fires this on the popup's renderer; look inside in case it comes from the wrapper.
+    const t = e.target;
+    if (!t || t.nodeType !== 1) return;
+    const r = t.matches(_SW_SEL) ? t : t.querySelector(_SW_SEL);
+    if (r) _swState.set(r, _swJudge());
+}, true);
+
+function handleStillWatching() {
+    if (location.pathname !== '/watch') return;
+    const rs = document.querySelectorAll(_SW_SEL);
+    for (let i = 0; i < rs.length; i++) {
+        const r = rs[i];
+        let st = _swState.get(r);
+        if (!_visible(r)) { if (st) _swState.delete(r); continue; }   // closed: the next opening is judged afresh
+        if (!st) { st = _swJudge(); _swState.set(r, st); }            // judged once, at first sight
+        if (st.done || !st.idle) continue;
+        if (_visible(r.querySelector('#cancel-button button, #cancel-button a, #cancel-button yt-button-shape'))) continue;
+        const video = _mainVideo();
+        if (!video || !video.paused) continue;
+        const yes = r.querySelector('#confirm-button button, #confirm-button a, button');
+        if (!yes) continue;
+        st.done = true;
+        try { yes.click(); } catch (e) {}
+        try { const pr = video.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
+    }
 }
 
 function removeReelAds() { var parent = document.querySelector('ytd-reel-video-renderer'); if (parent && parent.querySelector('.ytd-ad-slot-renderer')) parent.remove(); }
 
 let _adCheckInterval = null, _adIdleTicks = 0;
 function adCheckTick() {
-    try { skipVideoAd(); } catch(e) {} try { closeAdOverlays(); } catch(e) {} try { dismissStillWatching(); } catch(e) {}
+    try { skipVideoAd(); } catch(e) {} try { removeNagDialogs(); } catch(e) {} try { handleStillWatching(); } catch(e) {}
     if (_lastAdState) _adIdleTicks = 0; else _adIdleTicks++;
     var nextInterval = _adIdleTicks < 20 ? 500 : (_adIdleTicks < 60 ? 1000 : 2000);
     clearTimeout(_adCheckInterval); _adCheckInterval = setTimeout(adCheckTick, nextInterval);
 }
 
+const _DIALOG_SEL = 'tp-yt-paper-dialog, yt-confirm-dialog-renderer, ytd-enforcement-message-view-model, .ytd-enforcement-message-view-model, ytmusic-you-there-renderer';
 function initUnifiedYTObserver() {
-    // Uses the shared MutationObserver to reduce overhead
+    // Uses the shared MutationObserver to reduce overhead. Only look when a dialog-ish node
+    // arrived. (Up to 4.3.1 every added backdrop was removed and the video restarted, which broke
+    // Share / Report and resumed videos the user had paused.)
     registerMutationCallback(function(mutations) {
-        for (let i = 0; i < mutations.length; i++) {
+        let dialogSeen = false;
+        for (let i = 0; i < mutations.length && !dialogSeen; i++) {
             const added = mutations[i].addedNodes;
             for (let j = 0; j < added.length; j++) {
                 const node = added[j];
                 if (node.nodeType !== 1) continue;
-                if (node.querySelector) {
-                    const popup = node.querySelector('.ytd-enforcement-message-view-model');
-                    if (popup && popup.parentNode) {
-                        popup.parentNode.remove();
-                        const bds = document.getElementsByTagName('tp-yt-iron-overlay-backdrop');
-                        for (let k = bds.length; k--;) bds[k].remove();
-                        const vid = document.querySelector('video.html5-main-video');
-                        if (vid && vid.paused) try { vid.play(); } catch(e) {}
-                    }
-                }
-                if (node.tagName === 'TP-YT-IRON-OVERLAY-BACKDROP') {
-                    node.remove();
-                    const vid2 = document.querySelector('video.html5-main-video');
-                    if (vid2 && vid2.paused) try { vid2.play(); } catch(e) {}
-                }
+                if ((node.tagName === 'TP-YT-IRON-OVERLAY-BACKDROP' && Date.now() < _nagBackdropUntil) ||
+                    (node.matches && node.matches(_DIALOG_SEL)) || (node.querySelector && node.querySelector(_DIALOG_SEL))) { dialogSeen = true; break; }
             }
         }
+        if (dialogSeen) { try { removeNagDialogs(); } catch (e) {} try { handleStillWatching(); } catch (e) {} }
     });
 }
 
