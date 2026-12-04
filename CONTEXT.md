@@ -1,10 +1,10 @@
 # achma-learning/userscripts — AI Context File
-_Last synced: 2026-10-10 @ bc55f0f_
+_Last synced: 2026-12-04 @ efbcac1_
 
 ## 1. What This Is (Plain English)
 
 - **In one sentence:** A personal toolbox of small browser add-ons ("userscripts") that make Google, YouTube, Claude.ai and Gemini less distracting and more useful for studying, plus one unrelated Windows lock-down tool.
-- **Why it exists:** Google and YouTube are built to keep you scrolling. These scripts strip tracking, ads and Shorts, and add study features (notes, resume playback, timers). The Claude script queues prompts so they send by themselves when your usage limit resets.
+- **Why it exists:** Google and YouTube are built to keep you scrolling. These scripts strip tracking, ads and Shorts, and add focus helpers (search-only home, focus mode; google-custom also resumes playback). The Claude script queues prompts so they send by themselves when your usage limit resets.
 - **Who uses it:** Mostly the author. The Privacy Suite is also public on Greasy Fork (script 568928, ~1,000 installs). Everything else is personal.
 - **Vibe:** Scrappy personal tools, each one a single file. The Privacy Suite is the polished one. No build system, no tests, on purpose.
 
@@ -35,14 +35,20 @@ await page.goto('https://www.youtube.com/shorts/ID?feature=share');
 
 `addInitScript` runs before `<html>` exists, the same as Tampermonkey's "instant" injection. That is the harshest case, so test it. For `@grant GM_*` scripts, shim `GM_getValue`/`GM_setValue` and inject with `page.addScriptTag`.
 
+The suite has this as a committed harness with 29 checks: `google-privacy-youtube-suite/tests/harness.js` (usage in that folder's CONTEXT.md §2). Its four YouTube-dialog checks also apply to `google-custom.js`:
+
+```bash
+node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dialog|still-watching|nag-removal|share-dialog'
+```
+
 ## 3. Tech Stack
 
-- **Language + runtime:** Plain browser JavaScript (ES2020). No transpiler and no TypeScript. There is no `package.json`, so nothing here is a Node project. PowerShell 5.1 and batch files for `windows-safe-mode/`.
+- **Language + runtime:** Plain browser JavaScript (ES2020+; the suite's Module 2 uses ES2022 class static fields). No transpiler and no TypeScript. There is no `package.json`, so nothing here is a Node project. PowerShell 5.1 and batch files for `windows-safe-mode/`.
 - **Framework / key libraries:** None. Zero dependencies, no `@require`.
 - **What kind of project:** A collection of standalone userscripts, a static HTML registry page, and a Windows hardening tool.
 - **External services (all of them):**
-  - `sponsor.ajay.app` — SponsorBlock, Privacy Suite only, opt-in.
-  - `youtube-proxy.zerody.one` + `ny.4everproxy.com` — age-restriction bypass (Module 5 in both Google/YouTube scripts). Contacted only when you open an age-restricted video (`google-custom.js` "ACCOUNT_PROXY_SERVER_HOST").
+  - `sponsor.ajay.app` — SponsorBlock, Privacy Suite only. On by default in the suite's 3.x/4.1.0 line. Hash-prefix lookups: 4 hex characters of `SHA-256(videoId)`.
+  - `youtube-proxy.zerody.one` + `ny.4everproxy.com` — age-restriction bypass, **`google-custom.js` only** (Module 5, `ACCOUNT_PROXY_SERVER_HOST`). Contacted only when you open an age-restricted video. The suite removed its copy in 3.7.0 (issue #22: "it doesn't work").
   - `youtube.com/api/timedtext` — Transcript Downloader, same-origin.
   - User-supplied webhook URL — `claude-automation.js`, optional.
   - Google Fonts — `index.html` only.
@@ -51,8 +57,9 @@ await page.goto('https://www.youtube.com/shorts/ID?feature=share');
 
 | File | Lines | What it is |
 |---|---|---|
-| `google-privacy-youtube-suite/Google Privacy & YouTube Enhancement Suite.js` | 3.6k | **The flagship.** Public on Greasy Fork. Has its own `CONTEXT.md` next to it. Read that before touching it. |
-| `google-custom.js` | 2.9k | The **older sibling fork** of the suite (v4.3.x). Same module numbers, but it lacks the suite's layer system. Auto-updates from `main`. |
+| `google-privacy-youtube-suite/Google Privacy & YouTube Enhancement Suite.js` | 2.5k | **The flagship.** v4.1.0, built on the author's installed 3.7.0. The repo's earlier 4.0.0 rewrite was never adopted and lives in git history. Public on Greasy Fork. Read its `CONTEXT.md` (§1 explains the two lines) before touching it. |
+| `google-privacy-youtube-suite/tests/harness.js` | 0.4k | The suite's Playwright harness, with 29 behavioural checks. Not shipped to users. |
+| `google-custom.js` | 3.0k | The **older sibling fork** of the suite (v4.3.x). Same module numbers. Auto-updates from `main`. |
 | `claude-automation.js` | 0.8k | claude.ai: schedule one send, or run a queue of prompts with random gaps. Resumes when the usage limit resets. Uses `GM_*` storage. |
 | `YouTube Transcript Downloader.js` | 0.4k | A floating button / `Ctrl+Shift+D` that saves captions as a `.txt` with timestamps. |
 | `gemini-focus-bar.js` | 74 | Press `/` on Gemini to jump to the prompt box. |
@@ -83,14 +90,19 @@ await page.goto('https://www.youtube.com/shorts/ID?feature=share');
 - **Bump `@version` on every change.** Tampermonkey only auto-updates when the version goes up. Add a changelog entry in the header comment (that's the house habit).
 - **Comment the *why*.** Match the files' "this looks wrong, here's the browser quirk" comment style.
 - **Port fixes both ways between the suite and `google-custom.js`.** They share most code, and bugs fixed in one have stayed in the other before.
+- **Never pass a script through a Markdown renderer or a chat that turns URLs into links.** The suite's 3.7.0 came back with `'[www.youtube.com](https://…)'` inside string literals, and two modules silently stopped matching. Before shipping, `grep -c "](http" <file>` must print 0.
 
 ## 6. Fragile Bits & Landmines
 
 ### Shared by both Google/YouTube scripts
-- **The `JSON.parse` hook chain order matters.** In the suite, ad-stripping Layer 0 must come before Module 5 (see the suite's CONTEXT.md §6).
-- **Module 5 (age bypass) is a minified third-party port** (`attach$1…$4`). Treat it as read-only and re-port it from upstream.
+- **YouTube dialogs: stay narrow.**
+  - Never remove `ytd-popup-container`: it hosts every menu and dialog.
+  - Never CSS-hide or auto-click `yt-confirm-dialog-renderer`: Unsubscribe and Delete use it too.
+  - Never remove every `tp-yt-iron-overlay-backdrop`: Share and Report use one.
+  - The suite (4.1.0) and google-custom (4.3.2) now remove only the nag dialog and its backdrop. They answer "Still watching?" only when it opened while idle, has no Cancel button, is on `/watch` and the video is paused. See the suite's CONTEXT.md §6.
+- **Module 5 (age bypass, google-custom only) is a minified third-party port** (`attach$1…$4`) that hooks `JSON.parse`. Treat it as read-only and re-port it from upstream.
 - **Module 2's long `EXPFLAGS` list** reverts YouTube's layout. Entries that look unused still matter.
-- **YouTube-side functions live inside `if (ENV.isYouTube) { … }`.** Strict mode makes those function declarations block-scoped. So in `google-custom.js:~1010-1020`, the settings panel's `typeof applyFocusMode === 'function'` checks are **always false**: on YouTube, "Save" never applies focus mode, the HUD or resume until reload. The suite fixed this with `YT_HOOKS`. **Still open in google-custom** (see §7).
+- **YouTube-side functions live inside `if (ENV.isYouTube) { … }`.** Strict mode makes those function declarations block-scoped. So in `google-custom.js:~1030-1036`, the settings panel's `typeof applyFocusMode === 'function'` checks are **always false**: on YouTube, "Save" never applies focus mode, the HUD or resume until reload. (ESLint `no-undef` flags exactly these 4.) The suite avoids this with a `pyt-settings-changed` event that its YouTube closure listens for. **Still open in google-custom** (see §7).
 
 ### `claude-automation.js`
 - **Limit detection scans page text.** `findLimitText()` walks every text node looking for "reset" / "usage limit". It must skip its own UI (`IGNORE_SEL`). Before v9.0.1, the script's own label "Auto from reset timer" made every page look rate-limited. Scheduled messages were re-sent up to 3 times (75 min and 5 h later), and the queue never got past message 1.
@@ -102,26 +114,19 @@ await page.goto('https://www.youtube.com/shorts/ID?feature=share');
 - **`auth.ps1` writes only with `Write-Host`**, never `Write-Error`, so red text never covers the password prompt (that was an earlier fix).
 
 ### Docs that disagree with the code (the code wins)
-- `index.html:743` labels Greasy Fork 568928 as "Don't Track Me Google". It is the Privacy Suite.
+- `index.html:738-743` labels Greasy Fork 568928 as "Don't Track Me Google". It is the Privacy Suite.
 - `windows-safe-mode/README.md` intro says left-click toggles "Safe ↔ Normal". Its own tray table says it cycles through three modes.
-- Before this sync, the suite's CONTEXT.md said SponsorBlock was the only external service. Module 5 also calls two proxy hosts (now corrected there).
 
 ## 7. Current State
 
-- **Last shipped:** Privacy Suite v4.0.0 (layered ad defence and learning modules), now in its own folder with docs (PR #20).
-- **Working on now:** This sync. A bug sweep fixed and tested in headless Chromium:
-  - `google-custom.js` 4.3.1:
-    - Module 1 anti-tracking was dead because of the TDZ bug, and every click on a Google page threw an error.
-    - The Shorts redirect built `/watch?v=ID?feature=share`.
-    - With instant injection, the whole script crashed before `<html>` existed.
-  - `claude-automation.js` 9.0.1:
-    - It treated its own UI as a limit banner (the self-match above).
-    - It misread 12-hour times ("5:00 PM" as 05:00).
-    - `@connect` was missing.
+- **Last shipped:** branch `claude/compassionate-volta-cvw3wf`.
+  - **Privacy Suite v4.1.0**, built on the author's 3.7.0. It fixes 3.7.0's bugs (harness: 1/29 → 29/29), resolves Google's encrypted `/goto` links locally and adds ideas from issue #22's references.
+  - **google-custom 4.3.2** gets the suite's YouTube dialog fixes.
 - **Next up:**
-  1. Port `YT_HOOKS` into `google-custom.js` so saving settings applies on YouTube without a reload (§6).
-  2. Publish Privacy Suite v4.0.0 to Greasy Fork, and fix the `index.html:743` label.
-  3. Commit the Playwright harness from §2 as `tests/smoke.mjs`. It is currently rebuilt by hand every session.
+  1. Publish the suite's 4.1.0 to Greasy Fork (it serves 3.4.0), and fix the `index.html` label.
+  2. Decide which features of the unadopted suite 4.0.0 to port onto 4.1.0 (suite CONTEXT.md §1).
+  3. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6).
+  4. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube.
 
 ### Known open bugs (not fixed yet, smallest first)
 - `claude-automation`:
@@ -136,7 +141,12 @@ await page.goto('https://www.youtube.com/shorts/ID?feature=share');
   - The code preview's highlighter wraps `"…"` inside its own `class="…"` attributes, which garbles URLs in the preview (the downloaded file is fine).
   - `JSON.parse(localStorage…)` has no `try`.
 - `Transcript Downloader`: YouTube now often requires a proof-of-origin (`pot`) token on `timedtext`. Without it, the fetch returns an empty body and `response.json()` throws. The button just turns red.
-- `google-custom.js`: it has no `@noframes`, so it runs (and adds a gear button) inside every Google/YouTube iframe.
+- `google-custom.js` (fixed in the suite 4.1.0, not ported yet; each one is a failing check in the suite's harness):
+  - No `@noframes` and no frame guard, so it runs inside every Google/YouTube iframe (gear over reCAPTCHA, a second copy in live chat).
+  - A leftover ad survey / countdown node outside an ad makes it seek the **real** video to its end at 16×, muted.
+  - After an ad it restores 1× instead of your speed, and can leave the video muted.
+  - Choosing 3 grid columns shows 4 on 1201–1600 px screens.
+  - Papyrus also applies to icon fonts (icons turn into words).
 - `windows-safe-mode` (**security**):
   - The SYSTEM boot task runs `FaradayMode.bat` from wherever it was unzipped, often a user-writable Downloads folder. Anything running as that user can edit the `.bat` (SYSTEM code at next boot) or edit `auth.ps1` to `exit 0` (bypassing the password).
   - Fix: install copies to `%ProgramFiles%\FaradayMode` (admin-only) and points both tasks there.

@@ -231,7 +231,7 @@
  * v4.1.0  (built on 3.7.0; includes the bug fixes of the repo's 4.0.0 but none of its extra features)
  *  FIXED, serious
  *  - 3.7.0 had been pasted through a markdown renderer: 'www.youtube.com' / 'www.google.com' became
- *    '[www.youtube.com](https://www.youtube.com)' in 5 places. Result: the old-UI module never ran, and
+ *    Markdown links ('[www.youtube.com](...)') in 5 places. Result: the old-UI module never ran, and
  *    google.com/url (on ccTLD Google) + youtube.com/redirect links were not cleaned.
  *  - "Still watching?" handling hid AND auto-clicked every confirm dialog, i.e. it confirmed
  *    Unsubscribe / Delete prompts by itself. Now: an activity pulse prevents the prompt, and only a
