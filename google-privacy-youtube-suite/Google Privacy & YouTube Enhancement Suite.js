@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Google Privacy & YouTube Enhancement Suite
 // @namespace    privacy-yt-suite
-// @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube: search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, autoplay off, old UI, focus mode, grid, region setter
-// @version      4.1.0
+// @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube (can be switched off): search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, autoplay off, optional old UI, focus mode, grid, region setter
+// @version      4.2.0
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=YouTube.com
 // @license      MIT
 // @run-at       document-start
@@ -215,10 +215,10 @@
 // ==/UserScript==
 
 /*
- * Google Privacy & YouTube Enhancement Suite v4.1.0
+ * Google Privacy & YouTube Enhancement Suite v4.2.0
  *
  *  MODULE 1  Google Anti-Track (+ outbound tracking-param stripping)
- *  MODULE 2  YouTube Old Style UI            MODULE 8  Productivity (speed/theater/fullscreen)
+ *  MODULE 2  YouTube Old Style UI (opt-in)   MODULE 8  Productivity (speed/theater/fullscreen)
  *  MODULE 3  Anti-Shorts (toggle)            MODULE 9  Remaining Time
  *  MODULE 4  Ad skip / mute / speed-up       MODULE 10 Focus Mode
  *  MODULE 6  Endless Google Scroll           MODULE 11 Search URL Cleaner
@@ -227,6 +227,35 @@
  *  MODULE 14 SponsorBlock skipper (privacy-preserving hash-prefix lookups)
  *  FEATURE   Search-only home, grid, hover-preview blocker + pause, autoplay-next off,
  *            search-shelf cleanup, reduce animations, settings panel (Alt+S / Ctrl+?)
+ *
+ * v4.2.0
+ *  FIXED
+ *  - Endless scroll stopped after ONE extra page. It looked for Google's "Next" link (#pnnext) in
+ *    the fetched page after removing #foot and moving the results out, found none and took that
+ *    for the last page. It now reads the link first and follows it, like Pagetual: page after page,
+ *    no 10-page cap. It stops when Google has no Next link, a page comes back empty or repeated,
+ *    at a CAPTCHA, or after 3 failed loads in a row (with a pause after each).
+ *  - Endless scroll, also: added pages lost their thumbnails/favicons (Google's inline scripts
+ *    fill them in and never run in a fetched page); the data: images and Google image-host URLs
+ *    are now copied over. Each added page drops its ads, "Did you mean" and related searches
+ *    (page 1's stay at the bottom), the pager at the bottom follows the last page loaded, and the
+ *    "Page N" divider links to that page. A short page keeps loading without a scroll (3 at most).
+ *  - YouTube comments and recommendations missing: the old-layout module (revived by 4.1.0's
+ *    hostname fix) sets experiment flags that current YouTube can answer with empty columns, and
+ *    focus mode (on by default) hid both the sidebar and the comments.
+ *  NEW
+ *  - "Enable on YouTube" (YouTube section; reload to apply): off = the suite leaves every YouTube
+ *    page alone, for people who customise YouTube with another extension (e.g. Unhook). Alt+S
+ *    still opens the panel there, to turn it back on.
+ *  - "Old YouTube Layout": the old-UI module is now opt-in (default off; reload to apply).
+ *  - "Hide Comments": its own switch. Focus mode now hides the recommendations sidebar, end cards
+ *    and end screens only.
+ *  CHANGED
+ *  - Papyrus font and focus mode are off by default. Saved settings get a one-time reset of these
+ *    two (settingsVersion 3), since a saved config stores the old defaults as if chosen; Alt+P /
+ *    Alt+F or the panel turn them back on, and that choice is kept.
+ *  - Google Maps: the suite has not touched its fonts since 4.1.0 (Papyrus is Search/News/YouTube
+ *    only, never on icon fonts). Broken Maps icons came from 3.7.0's Papyrus on every Google page.
  *
  * v4.1.0  (built on 3.7.0; includes the bug fixes of the repo's 4.0.0 but none of its extra features)
  *  FIXED, serious
@@ -317,7 +346,7 @@ const ENV = Object.freeze({
     isGoogleSearch: /^(www\.)?google\.[a-z.]+$/.test(location.hostname),
     isGoogleNews: location.hostname === 'news.google.com',
 });
-const SUITE_VERSION = '4.1.0';
+const SUITE_VERSION = '4.2.0';
 
 // ============================================================
 // SHARED: Frame guard
@@ -350,11 +379,12 @@ const DEFAULT_SETTINGS = Object.freeze({
     adBlur: true,
     adSpeedUp: true,
     remainingTime: true,
-    focusMode: true,
+    focusMode: false,
+    hideComments: false,
     autoFullscreen: false,
     blockedSites: '',
     presetSocialMedia: false,
-    papyrusFont: true,
+    papyrusFont: false,
     hideShorts: true,
     searchAsHome: true,
     sponsorBlock: true,
@@ -364,7 +394,9 @@ const DEFAULT_SETTINGS = Object.freeze({
     skipRedirectPages: true,
     cleanOutboundLinks: true,
     reduceMotion: false,
-    settingsVersion: 2,
+    youtubeEnabled: true,
+    oldYouTubeUI: false,
+    settingsVersion: 3,
 });
 
 function _loadSettings() {
@@ -376,6 +408,10 @@ function _loadSettings() {
             for (const k2 in stored) if (k2 in DEFAULT_SETTINGS) merged[k2] = stored[k2];
             // one-time migration: older saved configs had searchAsHome=false
             if (!stored.settingsVersion || stored.settingsVersion < 2) { merged.searchAsHome = true; merged.settingsVersion = 2; }
+            // 4.2.0: Papyrus and focus mode (hidden recommendations) became opt-in. A saved config holds
+            // every key, so the old "on" defaults look like choices: reset them once. Alt+P / Alt+F
+            // (or the panel) turn them back on, and that save records version 3.
+            if (!stored.settingsVersion || stored.settingsVersion < 3) { merged.papyrusFont = false; merged.focusMode = false; merged.settingsVersion = 3; }
             return merged;
         }
     } catch (e) {}
@@ -385,6 +421,10 @@ function _saveSettings(s) {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) {}
 }
 let SUITE_SETTINGS = _loadSettings();
+// "Enable on YouTube" off: leave every YouTube page alone except for the settings panel (Alt+S),
+// which is how it gets switched back on. Read once, at load: the modules it gates start at
+// document-start and cannot be undone live, so the setting applies on reload.
+const YT_ON = ENV.isYouTube && SUITE_SETTINGS.youtubeEnabled !== false;
 
 // ============================================================
 // SHARED: Utilities
@@ -654,7 +694,7 @@ _appendToHead(_globalStyleEl);
 // Only where you read text: Google Search/News and YouTube. On Gmail, Docs, Maps... the forced
 // 18px body broke the layouts. Icon fonts (Material Icons/Symbols, Google Symbols) draw icons from
 // ligatures such as "search" or "close"; Papyrus on them turned every icon into a word.
-const PAPYRUS_HERE = !IN_FRAME && (ENV.isYouTube || ENV.isGoogleNews || (ENV.isGoogleSearch && _isGoogleSearchPath()));
+const PAPYRUS_HERE = !IN_FRAME && (YT_ON || ENV.isGoogleNews || (ENV.isGoogleSearch && _isGoogleSearchPath()));
 const _PAPYRUS_NOT_ICON = ':not([class*="material-icons"]):not([class*="material-symbols"]):not([class*="google-symbols"]):not([class*="google-material-icons"])';
 function _papyrusSel(list) { return list.map(function (s) { return 'html.pyt-papyrus ' + s + _PAPYRUS_NOT_ICON; }).join(',\n'); }
 const _papyrusStyleEl = document.createElement('style');
@@ -769,8 +809,15 @@ function createSettingsPanel() {
 
     // Appearance
     panel.appendChild(sectionTitle('Appearance'));
-    panel.appendChild(settingRow('Papyrus Font (Alt+P)', 'Classic Papyrus font + bigger text for readability',
+    panel.appendChild(settingRow('Papyrus Font (Alt+P)', 'Papyrus + bigger text on Google Search/News and YouTube. Off = the normal fonts',
         toggle('pyt-papyrus', SUITE_SETTINGS.papyrusFont)));
+
+    // YouTube (both apply on reload: they act before YouTube starts)
+    panel.appendChild(sectionTitle('YouTube'));
+    panel.appendChild(settingRow('Enable on YouTube', 'Off = the suite leaves YouTube completely alone; Alt+S still opens this panel (reload to apply)',
+        toggle('pyt-yt-enabled', SUITE_SETTINGS.youtubeEnabled !== false), true));
+    panel.appendChild(settingRow('Old YouTube Layout', 'Pre-2022 look (square corners). Can break comments and recommendations on current YouTube (reload to apply)',
+        toggle('pyt-old-ui', SUITE_SETTINGS.oldYouTubeUI), true));
 
     // Shorts & Home
     panel.appendChild(sectionTitle('Shorts & Home'));
@@ -792,8 +839,10 @@ function createSettingsPanel() {
 
     // Focus & Layout
     panel.appendChild(sectionTitle('Focus & Layout'));
-    panel.appendChild(settingRow('Focus Mode (Alt+F)', 'Hide sidebar, comments, end cards',
+    panel.appendChild(settingRow('Focus Mode (Alt+F)', 'Hide the recommendations sidebar, end cards and end screens on watch pages',
         toggle('pyt-focus', SUITE_SETTINGS.focusMode), true));
+    panel.appendChild(settingRow('Hide Comments', 'Hide the comments section on watch pages',
+        toggle('pyt-hide-comments', SUITE_SETTINGS.hideComments), true));
     panel.appendChild(settingRow('Grid Columns', 'Videos per row on home/subscriptions',
         selectInput('pyt-grid', [3, 4, 5, 6], SUITE_SETTINGS.gridColumns), true));
 
@@ -828,7 +877,7 @@ function createSettingsPanel() {
 
     const closeBtn = _el('button', { id: 'pyt-settings-close', textContent: 'Save & Close' });
     panel.appendChild(closeBtn);
-    panel.appendChild(_el('div', { className: 'pyt-shortcut-hint', textContent: 'Alt+S or Ctrl+? = settings · Alt+P = papyrus · Alt+F = focus · Alt+1‑4 = speed' }));
+    panel.appendChild(_el('div', { className: 'pyt-shortcut-hint', textContent: 'Alt+S or Ctrl+? = settings · Alt+P = papyrus · Alt+F = focus (hide recommendations) · Alt+1‑4 = speed' }));
 
     _settingsOverlay.appendChild(panel);
     document.documentElement.appendChild(_settingsOverlay);
@@ -856,6 +905,9 @@ function saveAndCloseSettings() {
     SUITE_SETTINGS.defaultSpeed = parseFloat($('pyt-speed').value) || 1;
     SUITE_SETTINGS.remainingTime = $('pyt-remaining').checked;
     SUITE_SETTINGS.focusMode = $('pyt-focus').checked;
+    SUITE_SETTINGS.hideComments = $('pyt-hide-comments').checked;
+    SUITE_SETTINGS.youtubeEnabled = $('pyt-yt-enabled').checked;
+    SUITE_SETTINGS.oldYouTubeUI = $('pyt-old-ui').checked;
     SUITE_SETTINGS.gridColumns = parseInt($('pyt-grid').value) || 5;
     SUITE_SETTINGS.adBlur = $('pyt-adblur').checked;
     SUITE_SETTINGS.adSpeedUp = $('pyt-adspeed').checked;
@@ -973,7 +1025,7 @@ _safeRun('Module7:RegionSetter', function () {
     if (!SUITE_SETTINGS.regionEnabled || !SUITE_SETTINGS.region) return;
     const region = SUITE_SETTINGS.region.toUpperCase();
     if (!/^[A-Z]{2}$/.test(region)) return;
-    if (!ENV.isGoogleSearch && !ENV.isYouTube) return;
+    if (!ENV.isGoogleSearch && !YT_ON) return;
     const url = new URL(location.href);
     if (url.searchParams.get('gl') === region) return;
     if (ENV.isGoogleSearch && !location.pathname.startsWith('/search')) return;
@@ -1023,7 +1075,7 @@ _safeRun('Module13:RedirectSkipper', function () {
     const q = new URLSearchParams(location.search);
     let target = null;
     if ((ENV.isGoogleSearch || ENV.isGoogleDomain) && p === '/url') target = q.get('q') || q.get('url');
-    else if (ENV.isYouTube && p === '/redirect') target = q.get('q');
+    else if (YT_ON && p === '/redirect') target = q.get('q');
     if (!target || !/^https?:\/\//i.test(target)) return;
     try {
         const t = new URL(target);
@@ -1166,6 +1218,7 @@ _safeRun('Module12:SearchBlocklist', function () {
 // MODULE 1: GOOGLE ANTI-TRACK (Don't Track Me Google v4.30+)
 // ============================================================
 _safeRun('Module1:GoogleAntiTrack', function () {
+if (ENV.isYouTube && !YT_ON) return;        // "Enable on YouTube" off
 
 document.addEventListener('mousedown', handlePointerPress, true);
 document.addEventListener('touchstart', handlePointerPress, { capture: true, passive: true });
@@ -1411,6 +1464,11 @@ function newURL(href) { try { return new URL(href); } catch (e) { const a = docu
 // ============================================================
 // MODULE 6: GOOGLE ENDLESS SCROLL
 // ============================================================
+// Paging works like Pagetual (hoothin): the page just loaded says where the next one is, through
+// Google's own "Next" link (#pnnext). Read it BEFORE anything is filtered out of that page: it lives
+// in #foot, which is removed. (4.1.0 looked for it afterwards, found nothing, concluded "last page",
+// and so never loaded more than one extra page.) It ends when Google's pager has no Next link, a
+// page comes back empty or repeated, or Google asks for a CAPTCHA.
 if (ENV.isGoogleSearch && SUITE_SETTINGS.endlessGoogle) {
 _safeRun('Module6:EndlessGoogle', function () {
     if (location.pathname !== '/search') return;
@@ -1423,19 +1481,21 @@ _safeRun('Module6:EndlessGoogle', function () {
     const TBM_OK = [null, 'nws', 'vid', 'bks'];
     if (UDM_OK.indexOf(params.get('udm')) === -1 || TBM_OK.indexOf(params.get('tbm')) === -1) return;
 
-    const loadWindowSize = 1.6;
-    const MAX_EXTRA_PAGES = 10;                      // ~100 extra results; keeps memory bounded
+    const loadWindowSize = 1.6;                      // start loading 1.6 screens before the bottom
+    const MAX_CHAINED = 3;                           // pages loaded in a row while you don't scroll
     const filtersAll = ['#foot', '#bottomads'];
-    const filtersCol = filtersAll.concat(['#extrares', '#imagebox_bigimages']);
-    // Continue from where this page is: 3.x always asked for start=10, so page 3 (start=20)
-    // was followed by page 2 again.
+    // Each added page drops what page 1 already shows: its top block (ads, "Did you mean") and
+    // its bottom block (related searches, pager). Page 1's bottom block stays at the very bottom.
+    const filtersCol = filtersAll.concat(['#taw', '#tads', '#botstuff', '#extrares', '#imagebox_bigimages']);
     const perPage = Math.max(1, parseInt(params.get('num'), 10) || 10);
-    let nextStart = (parseInt(params.get('start'), 10) || 0) + perPage;
+    let pageNo = Math.floor((parseInt(params.get('start'), 10) || 0) / perPage) + 1;   // last page shown
 
     const endlessCSS = document.createElement('style');
-    endlessCSS.textContent = '.pyt-page-divider{position:relative;display:flex;flex-direction:row-reverse;align-items:center;margin:1.5em 0;color:#808080;font-size:13px}.pyt-page-divider::before{content:"";background-color:#dadce0;height:1px;width:100%;margin:0 1.5em}html[dark] .pyt-page-divider::before{background-color:#3c4043}html[dark] .pyt-page-divider{color:#9aa0a6}.pyt-endless-msg{position:fixed;bottom:12px;left:12px;padding:6px 14px;background:#1a73e8;color:#fff;font-size:12px;border-radius:6px;z-index:99999;display:none;font-family:Arial,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.15)}.pyt-endless-msg.shown{display:block}';
+    endlessCSS.textContent = '.pyt-page-divider{position:relative;display:flex;flex-direction:row-reverse;align-items:center;margin:1.5em 0;color:#808080;font-size:13px}.pyt-page-divider::before{content:"";background-color:#dadce0;height:1px;width:100%;margin:0 1.5em}html[dark] .pyt-page-divider::before{background-color:#3c4043}html[dark] .pyt-page-divider{color:#9aa0a6}.pyt-endless-msg{position:fixed;bottom:12px;left:12px;padding:6px 14px;background:#1a73e8;color:#fff;font-size:12px;border-radius:6px;z-index:99999;display:none;font-family:Arial,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.15)}.pyt-endless-msg.shown{display:block}.pyt-page-divider a{color:inherit;text-decoration:none}.pyt-page-divider a:hover{text-decoration:underline}';
 
-    let pagesLoaded = 0, prevScrollY = 0, nextPageLoading = false, noMoreResults = false, msgEl = null, hadNextLink = false;
+    let nextUrl = null, usePager = false, bottomBlock = null, prevScrollY = 0, chained = 0;
+    let nextPageLoading = false, noMoreResults = false, msgEl = null, failures = 0, retryAfter = 0;
+    const seenLinks = new Set();                     // result links shown so far
 
     function filterNode(node, filters) { for (let i = 0; i < filters.length; i++) { const child = node.querySelector(filters[i]); if (child && child.parentNode) child.parentNode.removeChild(child); } }
 
@@ -1446,6 +1506,7 @@ _safeRun('Module6:EndlessGoogle', function () {
         if (ms) setTimeout(function () { msgEl.classList.remove('shown'); }, ms);
     }
     function hideMsg() { if (msgEl) msgEl.classList.remove('shown'); }
+    function stop(text) { noMoreResults = true; if (text) showMsg(text, false, 2500); }
 
     // XHR with responseType 'document': the browser parses the HTML itself, so no DOMParser or
     // innerHTML string sink is involved (Trusted Types safe), and scripts in it never run.
@@ -1464,45 +1525,163 @@ _safeRun('Module6:EndlessGoogle', function () {
         });
     }
 
+    // Google's "Next" link in a document, as an absolute URL (null on the last page).
+    function nextLinkIn(root) {
+        const a = root.querySelector('a#pnnext') || root.querySelector('#pnnext a');
+        const href = a && a.getAttribute('href');
+        if (!href) return null;
+        try { return new URL(href, location.href).href; } catch (e) { return null; }
+    }
+    // Fallback when the markup has no pager at all: page n starts at result (n - 1) * perPage.
+    function countedUrl(n) {
+        const u = new URL(location.href);
+        u.searchParams.set('start', String((n - 1) * perPage));
+        return u.href;
+    }
+
+    // A page's result links: absolute ones, plus Google's /url?q= and /goto?url= wrappers.
+    function resultLinks(root) {
+        const out = [], as = root.querySelectorAll('a[href]');
+        for (let i = 0; i < as.length; i++) {
+            const h = as[i].getAttribute('href');
+            if (/^https?:\/\//.test(h) || /^\/(url|goto)\?/.test(h)) out.push(h);
+        }
+        return out;
+    }
+
+    // The pager table (Previous 1 2 3 ... Next). Pagetual's "replaceElement" idea: the one at the
+    // bottom is swapped for the newest page's, so its numbers and Next follow what you've loaded.
+    function pagerIn(root) {
+        const a = root.querySelector('a#pnnext, a#pnprev, #pnnext a, #pnprev a');
+        return a ? a.closest('[role="navigation"] > [role="presentation"], table#nav') : null;
+    }
+
+    function unescapeJs(t) {
+        return t.replace(/\\x([0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})/g, function (_, x, u) { return String.fromCharCode(parseInt(x || u, 16)); }).replace(/\\\//g, '/');
+    }
+    function isGoogleImageUrl(u) {
+        try { const x = new URL(u); return x.protocol === 'https:' && /(^|\.)(gstatic|googleusercontent|ggpht|ytimg)\.com$/.test(x.hostname); }
+        catch (e) { return false; }
+    }
+
+    // Thumbnails and favicons arrive empty: Google's inline scripts fill them in, either with a
+    // data: image  (var s='data:image/jpeg;base64,...';var ii=['dimg_3'];_setImagesSrc(ii,s);)
+    // or, further down, with a URL on its image servers  (google.ldi={"dimg_7":"https://...gstatic.com/..."}).
+    // Scripts never run in a fetched document (Pagetual loads Google in a hidden iframe instead), so
+    // read those values and set them: nothing is executed, and only Google's image hosts are used.
+    // Done before the page joins this one, because its image ids repeat page 1's.
+    function fillImages(doc, root) {
+        function setSrc(id, src) { const img = root.querySelector('img#' + CSS.escape(id)); if (img) img.setAttribute('src', src); }
+        const scripts = doc.getElementsByTagName('script');
+        for (let i = 0; i < scripts.length; i++) {
+            const t = scripts[i].textContent;
+            let m;
+            if (t.indexOf('_setImagesSrc') !== -1) {
+                const re = /var s='(data:image\/[\w.+-]+;base64,[^']+)';\s*var ii=\[([^\]]*)\]/g;
+                while ((m = re.exec(t))) {
+                    const src = unescapeJs(m[1]);
+                    if (!/^data:image\/[\w.+-]+;base64,[A-Za-z0-9+\/=]+$/.test(src)) continue;
+                    const ids = m[2].match(/[\w-]+/g) || [];
+                    for (let k = 0; k < ids.length; k++) setSrc(ids[k], src);
+                }
+            }
+            const ldi = t.indexOf('google.ldi') !== -1 && /google\.ldi\s*=\s*\{([^}]*)\}/.exec(t);
+            if (ldi) {
+                const re2 = /["']([\w-]+)["']\s*:\s*["']([^"']+)["']/g;
+                while ((m = re2.exec(ldi[1]))) {
+                    const url = unescapeJs(m[2]);
+                    if (isGoogleImageUrl(url)) setSrc(m[1], url);
+                }
+            }
+        }
+        // The usual lazy-image attribute (Pagetual copies these too)
+        const lazy = root.querySelectorAll('img[data-src]');
+        for (let j = 0; j < lazy.length; j++) {
+            const ds = lazy[j].getAttribute('data-src');
+            if (isGoogleImageUrl(ds) && !/^https?:/.test(lazy[j].getAttribute('src') || '')) lazy[j].setAttribute('src', ds);
+        }
+    }
+
+    function makeDivider(n, url) {
+        const d = document.createElement('div'); d.className = 'pyt-page-divider';
+        const a = document.createElement('a'); a.href = url; a.textContent = 'Page ' + n;   // opens that page alone
+        d.appendChild(a);
+        return d;
+    }
+
     function requestNextPage() {
-        if (noMoreResults || nextPageLoading) return;
-        if (pagesLoaded >= MAX_EXTRA_PAGES) { noMoreResults = true; return; }
-        const nextUrl = new URL(location.href);
-        nextUrl.searchParams.set('start', String(nextStart));
+        if (noMoreResults || nextPageLoading || !nextUrl) return;
+        const url = nextUrl;
         nextPageLoading = true;
-        showMsg('Loading next page...', false, 0);
-        fetchDoc(nextUrl.href).then(function (doc) {
+        showMsg('Loading page ' + (pageNo + 1) + '...', false, 0);
+        fetchDoc(url).then(function (doc) {
+            nextPageLoading = false; failures = 0; hideMsg();
+            const following = nextLinkIn(doc);       // FIRST: #pnnext sits in the bottom block, removed below
             const content = doc.querySelector('#center_col') || doc.querySelector('#rcnt');
-            if (!content || (!content.querySelector('#rso') && !content.querySelector('.g'))) { noMoreResults = true; nextPageLoading = false; hideMsg(); return; }
-            content.id = 'pyt_page_' + (pagesLoaded + 1); filterNode(content, filtersCol); content.style.marginLeft = '0';
-            const divider = document.createElement('div'); divider.textContent = 'Page ' + (Math.floor(nextStart / perPage) + 1); divider.className = 'pyt-page-divider';
+            const results = content && (content.querySelector('#rso') || content.querySelector('.g'));
+            const links = results ? resultLinks(results) : [];
+            // Nothing new: an empty page, or the same results again (Google repeats its last page
+            // past the end). Stop rather than keep asking.
+            if (!links.length || links.every(function (h) { return seenLinks.has(h); })) { stop('End of results'); return; }
+            for (let i = 0; i < links.length; i++) seenLinks.add(links[i]);
+            const pager = pagerIn(doc);
+            if (pager) pager.remove();
+            try { fillImages(doc, content); } catch (e) { console.warn('[PrivacySuite] Endless scroll: images not filled:', e); }
+            filterNode(content, filtersCol);
             const container = document.querySelector('#center_col') || document.querySelector('#rcnt');
-            if (container) { container.appendChild(divider); container.appendChild(document.adoptNode(content)); }
-            pagesLoaded++; nextStart += perPage;
-            // the fetched page had no "Next" link: it was the last one
-            if (hadNextLink && !doc.querySelector('#pnnext')) noMoreResults = true;
-            nextPageLoading = false; hideMsg();
+            if (!container) { stop(); return; }
+            pageNo++;
+            content.id = 'pyt_page_' + pageNo; content.style.marginLeft = '0';
+            // After the last results and before page 1's bottom block (related searches...), which
+            // so stays at the very bottom. Pagetual inserts the same way.
+            const before = bottomBlock && bottomBlock.isConnected && container.contains(bottomBlock) ? bottomBlock : null;
+            const parent = before ? before.parentNode : container;
+            parent.insertBefore(makeDivider(pageNo, url), before);
+            parent.insertBefore(document.adoptNode(content), before);
+            const shownPager = pagerIn(document);
+            if (pager && shownPager) shownPager.replaceWith(document.adoptNode(pager));
+            nextUrl = usePager ? following : countedUrl(pageNo + 1);
+            if (!nextUrl || nextUrl === url) { stop('End of results'); return; }
+            // Like Pagetual: while the page is still too short to scroll, keep going without waiting
+            // for a scroll event that may never come. A few pages in a row at most.
+            if (++chained < MAX_CHAINED) setTimeout(maybeLoadMore, 0);
         }).catch(function (err) {
             nextPageLoading = false;
-            if (err && err.message === 'captcha') { noMoreResults = true; showMsg('Google asked for a CAPTCHA: endless scroll stopped', true, 6000); return; }
+            if (err && err.message === 'captcha') { stop(); showMsg('Google asked for a CAPTCHA: endless scroll stopped', true, 6000); return; }
             console.warn('[PrivacySuite] Endless scroll failed:', err);
-            showMsg('Failed to load next page', true, 3000);
+            // Back off, then give up: retrying on every scroll event could get you rate-limited.
+            if (++failures >= 3) { stop(); showMsg('Could not load page ' + (pageNo + 1) + ': endless scroll stopped (reload to retry)', true, 5000); return; }
+            retryAfter = Date.now() + 2000 * failures;
+            showMsg('Could not load page ' + (pageNo + 1) + ': scroll to retry', true, 3000);
         });
     }
 
-    function onScroll() {
-        const y = window.scrollY; const delta = y - prevScrollY;
+    function nearBottom() {
         const docH = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
-        if (!nextPageLoading && !noMoreResults && delta > 0 && y + window.innerHeight * loadWindowSize >= docH) requestNextPage();
+        return window.scrollY + window.innerHeight * loadWindowSize >= docH;
+    }
+    function maybeLoadMore() { if (!nextPageLoading && !noMoreResults && Date.now() >= retryAfter && nearBottom()) requestNextPage(); }
+    function onScroll() {
+        const y = window.scrollY, down = y > prevScrollY;
         prevScrollY = y;
+        if (down) { chained = 0; maybeLoadMore(); }
     }
 
     function initEndless() {
-        hadNextLink = !!document.querySelector('#pnnext');
+        const own = nextLinkIn(document);
+        // A pager on this page (Next, Previous or numbered links) means Google says where pages are;
+        // without one at all, count pages ourselves.
+        usePager = !!(own || document.querySelector('#pnprev, #foot a[href*="start="], [role="navigation"] a[href*="start="]'));
+        nextUrl = usePager ? own : countedUrl(pageNo + 1);
+        if (!nextUrl) return;                        // the only (or last) page: nothing to add
+        bottomBlock = document.querySelector('#botstuff');
+        const own1 = resultLinks(document.querySelector('#rso') || document.querySelector('#center_col') || document.body);
+        for (let i = 0; i < own1.length; i++) seenLinks.add(own1[i]);
         prevScrollY = window.scrollY; window.addEventListener('scroll', onScroll, { passive: true }); filterNode(document, filtersAll);
         _appendToHead(endlessCSS);
         msgEl = document.createElement('div'); msgEl.className = 'pyt-endless-msg'; msgEl.textContent = 'Loading next page...';
         document.body.appendChild(msgEl);
+        maybeLoadMore();                              // a short first page needs no scroll to continue
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initEndless, { once: true });
@@ -1514,7 +1693,7 @@ _safeRun('Module6:EndlessGoogle', function () {
 // ============================================================
 // YOUTUBE MODULES: SHARED INFRASTRUCTURE
 // ============================================================
-if (ENV.isYouTube) {
+if (YT_ON) {
 _safeRun('YouTube:SharedInit', function () {
 
 // ---------- Static CSS (never rebuilt) ----------
@@ -1542,7 +1721,6 @@ ytCSS += 'html[watch-active] body,html body.watch-active{overflow-y:auto!importa
 
 // Focus mode
 ytCSS += 'html.pyt-focus-mode ytd-watch-flexy #secondary.ytd-watch-flexy,html.pyt-focus-mode ytd-watch-flexy #related,html.pyt-focus-mode ytd-watch-next-secondary-results-renderer,html.pyt-focus-mode ytd-compact-video-renderer,html.pyt-focus-mode ytd-compact-radio-renderer{display:none!important}';
-ytCSS += 'html.pyt-focus-mode #comments,html.pyt-focus-mode ytd-comments#comments{display:none!important}';
 ytCSS += 'html.pyt-focus-mode .ytp-ce-element{display:none!important}';
 ytCSS += 'html.pyt-focus-mode ytd-watch-flexy #primary.ytd-watch-flexy{max-width:100%!important}';
 ytCSS += 'html.pyt-focus-mode .ytp-endscreen-content{display:none!important}';
@@ -1576,6 +1754,8 @@ const hoverStyleEl = makeToggleStyle('pyt-hover-block-style',
 const searchShelvesStyleEl = makeToggleStyle('pyt-search-shelves-style',
     'ytd-search ytd-shelf-renderer,ytd-search ytd-horizontal-card-list-renderer,ytd-search ytd-reel-shelf-renderer,ytd-search ytd-secondary-search-container-renderer,ytd-search ytd-search-pyv-renderer,ytd-search ytd-promoted-sparkles-text-search-renderer,ytd-search grid-shelf-view-model,ytm-search ytm-shelf-renderer,ytm-search ytm-reel-shelf-renderer{display:none!important}');
 
+// Comments: their own switch since 4.2.0 (focus mode used to hide them too).
+const hideCommentsStyleEl = makeToggleStyle('pyt-hide-comments-style', 'ytd-comments#comments,ytd-watch-flexy #comments{display:none!important}');
 // Reduce animations: ripples + transitions on common interactive UI (spinners/player untouched)
 const reduceMotionStyleEl = makeToggleStyle('pyt-reduce-motion-style',
     'html{scroll-behavior:auto!important}tp-yt-paper-ripple,yt-touch-feedback-shape,.yt-spec-touch-feedback-shape,.yt-spec-touch-feedback-shape__fill,.yt-spec-touch-feedback-shape__stroke{display:none!important}ytd-thumbnail *,ytd-guide-entry-renderer *,ytd-mini-guide-entry-renderer *,yt-chip-cloud-chip-renderer,ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,tp-yt-paper-item,ytd-menu-popup-renderer,tp-yt-iron-dropdown{transition:none!important;animation:none!important}');
@@ -1603,6 +1783,7 @@ function applyStyleToggles() {
     hoverStyleEl.media = SUITE_SETTINGS.hoverPreviewBlock ? 'all' : 'not all';
     searchShelvesStyleEl.media = SUITE_SETTINGS.cleanSearchShelves ? 'all' : 'not all';
     reduceMotionStyleEl.media = SUITE_SETTINGS.reduceMotion ? 'all' : 'not all';
+    hideCommentsStyleEl.media = SUITE_SETTINGS.hideComments ? 'all' : 'not all';
     const cols = SUITE_SETTINGS.gridColumns || 5;
     const css = buildGridCSS(cols);
     if (gridStyleEl.textContent !== css) gridStyleEl.textContent = css;
@@ -2221,13 +2402,16 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 else startAllYTSystems();
 
 }); // END YouTube Shared Init
-} // end if ENV.isYouTube
+} // end if YT_ON
 
 
 // ============================================================
 // MODULE 2: YOUTUBE OLD STYLE UI (Non-Rounded Design v6.1.2)
 // ============================================================
-if (ENV.isYouTubeDesktop && !IN_FRAME) {
+// Opt-in since 4.2.0 ("Old YouTube Layout"). Its experiment flags switch YouTube to code paths it
+// is retiring; on current YouTube that can leave comments or the recommendations column empty.
+// (Until 4.1.0 fixed a corrupted hostname literal, this module never ran at all.)
+if (ENV.isYouTubeDesktop && !IN_FRAME && YT_ON && SUITE_SETTINGS.oldYouTubeUI) {
 _safeRun('Module2:YouTubeOldStyle', function () {
 
 const ATTRS = ["darker-dark-theme", "darker-dark-theme-deprecate", "refresh"];
@@ -2348,7 +2532,7 @@ function updateBtns() {
 document.addEventListener("yt-page-data-updated", function (e) { if (e.detail && e.detail.pageType == "watch") _idle(updateBtns); });
 
 }); // END Module 2
-} // end if ENV.isYouTubeDesktop
+} // end if old YouTube layout
 
 
 // ============================================================
@@ -2357,7 +2541,7 @@ document.addEventListener("yt-page-data-updated", function (e) { if (e.detail &&
 // SHA-256(videoID) are sent; the full ID is matched locally against the returned candidates.
 // Runs in page context via fetch(); if YouTube's CSP/CORS blocks it, it fails silently (console warning once).
 // ============================================================
-if (ENV.isYouTube && !ENV.isYouTubeMusic) {
+if (YT_ON && !ENV.isYouTubeMusic) {
 _safeRun('Module14:SponsorBlock', function () {
 
 const SB_API = 'https://sponsor.ajay.app/api/skipSegments/';

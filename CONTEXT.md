@@ -1,5 +1,5 @@
 # achma-learning/userscripts — AI Context File
-_Last synced: 2026-12-04 @ efbcac1_
+_Last synced: 2026-12-05 @ 3008c8b_
 
 ## 1. What This Is (Plain English)
 
@@ -35,7 +35,7 @@ await page.goto('https://www.youtube.com/shorts/ID?feature=share');
 
 `addInitScript` runs before `<html>` exists, the same as Tampermonkey's "instant" injection. That is the harshest case, so test it. For `@grant GM_*` scripts, shim `GM_getValue`/`GM_setValue` and inject with `page.addScriptTag`.
 
-The suite has this as a committed harness with 29 checks: `google-privacy-youtube-suite/tests/harness.js` (usage in that folder's CONTEXT.md §2). Its four YouTube-dialog checks also apply to `google-custom.js`:
+The suite has this as a committed harness with 38 checks: `google-privacy-youtube-suite/tests/harness.js` (usage in that folder's CONTEXT.md §2). Its four YouTube-dialog checks also apply to `google-custom.js`:
 
 ```bash
 node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dialog|still-watching|nag-removal|share-dialog'
@@ -47,7 +47,7 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
 - **Framework / key libraries:** None. Zero dependencies, no `@require`.
 - **What kind of project:** A collection of standalone userscripts, a static HTML registry page, and a Windows hardening tool.
 - **External services (all of them):**
-  - `sponsor.ajay.app` — SponsorBlock, Privacy Suite only. On by default in the suite's 3.x/4.1.0 line. Hash-prefix lookups: 4 hex characters of `SHA-256(videoId)`.
+  - `sponsor.ajay.app` — SponsorBlock, Privacy Suite only. On by default in the suite's 3.x/4.x line. Hash-prefix lookups: 4 hex characters of `SHA-256(videoId)`.
   - `youtube-proxy.zerody.one` + `ny.4everproxy.com` — age-restriction bypass, **`google-custom.js` only** (Module 5, `ACCOUNT_PROXY_SERVER_HOST`). Contacted only when you open an age-restricted video. The suite removed its copy in 3.7.0 (issue #22: "it doesn't work").
   - `youtube.com/api/timedtext` — Transcript Downloader, same-origin.
   - User-supplied webhook URL — `claude-automation.js`, optional.
@@ -57,8 +57,8 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
 
 | File | Lines | What it is |
 |---|---|---|
-| `google-privacy-youtube-suite/Google Privacy & YouTube Enhancement Suite.js` | 2.5k | **The flagship.** v4.1.0, built on the author's installed 3.7.0. The repo's earlier 4.0.0 rewrite was never adopted and lives in git history. Public on Greasy Fork. Read its `CONTEXT.md` (§1 explains the two lines) before touching it. |
-| `google-privacy-youtube-suite/tests/harness.js` | 0.4k | The suite's Playwright harness, with 29 behavioural checks. Not shipped to users. |
+| `google-privacy-youtube-suite/Google Privacy & YouTube Enhancement Suite.js` | 2.7k | **The flagship.** v4.2.0, built on the author's installed 3.7.0 (via 4.1.0). The repo's earlier 4.0.0 rewrite was never adopted and lives in git history. Public on Greasy Fork. Read its `CONTEXT.md` (§1 explains the two lines) before touching it. |
+| `google-privacy-youtube-suite/tests/harness.js` | 0.6k | The suite's Playwright harness, with 38 behavioural checks. Not shipped to users. |
 | `google-custom.js` | 3.0k | The **older sibling fork** of the suite (v4.3.x). Same module numbers. Auto-updates from `main`. |
 | `claude-automation.js` | 0.8k | claude.ai: schedule one send, or run a queue of prompts with random gaps. Resumes when the usage limit resets. Uses `GM_*` storage. |
 | `YouTube Transcript Downloader.js` | 0.4k | A floating button / `Ctrl+Shift+D` that saves captions as a `.txt` with timestamps. |
@@ -99,9 +99,9 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
   - Never remove `ytd-popup-container`: it hosts every menu and dialog.
   - Never CSS-hide or auto-click `yt-confirm-dialog-renderer`: Unsubscribe and Delete use it too.
   - Never remove every `tp-yt-iron-overlay-backdrop`: Share and Report use one.
-  - The suite (4.1.0) and google-custom (4.3.2) now remove only the nag dialog and its backdrop. They answer "Still watching?" only when it opened while idle, has no Cancel button, is on `/watch` and the video is paused. See the suite's CONTEXT.md §6.
+  - The suite (4.1.0+) and google-custom (4.3.2) now remove only the nag dialog and its backdrop. They answer "Still watching?" only when it opened while idle, has no Cancel button, is on `/watch` and the video is paused. See the suite's CONTEXT.md §6.
 - **Module 5 (age bypass, google-custom only) is a minified third-party port** (`attach$1…$4`) that hooks `JSON.parse`. Treat it as read-only and re-port it from upstream.
-- **Module 2's long `EXPFLAGS` list** reverts YouTube's layout. Entries that look unused still matter.
+- **Module 2's long `EXPFLAGS` list** reverts YouTube's layout. Entries that look unused still matter. On current YouTube those flags can leave the comments or recommendations column empty, so the suite made Module 2 opt-in in 4.2.0. google-custom still runs it always.
 - **YouTube-side functions live inside `if (ENV.isYouTube) { … }`.** Strict mode makes those function declarations block-scoped. So in `google-custom.js:~1030-1036`, the settings panel's `typeof applyFocusMode === 'function'` checks are **always false**: on YouTube, "Save" never applies focus mode, the HUD or resume until reload. (ESLint `no-undef` flags exactly these 4.) The suite avoids this with a `pyt-settings-changed` event that its YouTube closure listens for. **Still open in google-custom** (see §7).
 
 ### `claude-automation.js`
@@ -120,13 +120,20 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
 ## 7. Current State
 
 - **Last shipped:** branch `claude/compassionate-volta-cvw3wf`.
-  - **Privacy Suite v4.1.0**, built on the author's 3.7.0. It fixes 3.7.0's bugs (harness: 1/29 → 29/29), resolves Google's encrypted `/goto` links locally and adds ideas from issue #22's references.
+  - **Privacy Suite v4.2.0** answers the author's feedback on 4.1.0:
+    - endless scroll pages on and on (4.1.0 stopped after one page);
+    - an "Enable on YouTube" master switch;
+    - the old layout is opt-in;
+    - comments have their own switch, and focus mode hides only the recommendations;
+    - Papyrus and focus mode are off by default.
+  - **Privacy Suite v4.1.0** (before it) fixed 3.7.0's bugs (harness: 1/29 → 29/29), resolves Google's encrypted `/goto` links locally and adds ideas from issue #22's references.
   - **google-custom 4.3.2** gets the suite's YouTube dialog fixes.
 - **Next up:**
-  1. Publish the suite's 4.1.0 to Greasy Fork (it serves 3.4.0), and fix the `index.html` label.
-  2. Decide which features of the unadopted suite 4.0.0 to port onto 4.1.0 (suite CONTEXT.md §1).
-  3. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6).
-  4. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube.
+  1. Check the suite's endless scroll and YouTube switches on the live sites (the harness uses stubs).
+  2. Publish the suite's 4.2.0 to Greasy Fork (it serves 3.4.0), and fix the `index.html` label.
+  3. Decide which features of the unadopted suite 4.0.0 to port onto 4.2.0 (suite CONTEXT.md §1).
+  4. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6).
+  5. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube.
 
 ### Known open bugs (not fixed yet, smallest first)
 - `claude-automation`:
@@ -141,12 +148,14 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
   - The code preview's highlighter wraps `"…"` inside its own `class="…"` attributes, which garbles URLs in the preview (the downloaded file is fine).
   - `JSON.parse(localStorage…)` has no `try`.
 - `Transcript Downloader`: YouTube now often requires a proof-of-origin (`pot`) token on `timedtext`. Without it, the fetch returns an empty body and `response.json()` throws. The button just turns red.
-- `google-custom.js` (fixed in the suite 4.1.0, not ported yet; each one is a failing check in the suite's harness):
+- `google-custom.js` (fixed in the suite, not ported yet; each one is a failing check in the suite's harness):
   - No `@noframes` and no frame guard, so it runs inside every Google/YouTube iframe (gear over reCAPTCHA, a second copy in live chat).
   - A leftover ad survey / countdown node outside an ad makes it seek the **real** video to its end at 16×, muted.
   - After an ad it restores 1× instead of your speed, and can leave the video muted.
   - Choosing 3 grid columns shows 4 on 1201–1600 px screens.
-  - Papyrus also applies to icon fonts (icons turn into words).
+  - Papyrus also applies to icon fonts (icons turn into words), and on every Google page, Maps included.
+  - Endless scroll always asks for `start=10, 20…` from page 1, so from page 3 it loads page 2 again. It also runs on Images and AI Mode, and never stops at the last page. Port the suite 4.2.0's Module 6 whole: it follows Google's *Next* link (read before filtering) and stops at the end.
+  - Module 2 (old layout) always runs. Its flags can empty the comments and recommendations columns: the suite made it opt-in in 4.2.0.
 - `windows-safe-mode` (**security**):
   - The SYSTEM boot task runs `FaradayMode.bat` from wherever it was unzipped, often a user-writable Downloads folder. Anything running as that user can edit the `.bat` (SYSTEM code at next boot) or edit `auth.ps1` to `exit 0` (bypassing the password).
   - Fix: install copies to `%ProgramFiles%\FaradayMode` (admin-only) and points both tasks there.
