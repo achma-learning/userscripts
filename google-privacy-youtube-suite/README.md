@@ -2,14 +2,14 @@
 
 **A single userscript that makes Google and YouTube behave like tools instead of slot machines.**
 
-On Google it removes click tracking, including the new encrypted `/goto` result links. It also cleans URLs, loads more results as you scroll and hides the sites you block. On YouTube it skips and mutes ads, removes Shorts, replaces the home feed with a search box, and skips sponsor segments. It also stops videos from playing on their own.
+On Google it removes click tracking, including the new encrypted `/goto` result links. It also cleans URLs, loads result pages one after another as you scroll and hides the sites you block. On YouTube it skips and mutes ads, removes Shorts, replaces the home feed with a search box, and skips sponsor segments. It also stops videos from playing on their own. If you customise YouTube with another extension (Unhook, for example), you can switch the whole YouTube side off.
 
-- **Version:** 4.1.0
+- **Version:** 4.2.0
 - **License:** MIT
 - **Greasy Fork:** https://greasyfork.org/en/scripts/568928
 - **Dependencies:** none. One file, no build step, no `@require`, `@grant none`.
 
-> **Which line is this?** 4.1.0 continues the 3.x line you have installed (3.7.0). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.1.0](#what-changed-in-410).
+> **Which line is this?** 4.2.0 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.2.0](#what-changed-in-420).
 
 ---
 
@@ -34,15 +34,16 @@ On Google it removes click tracking, including the new encrypted `/goto` result 
 | **Strip tracking from outbound links** | Removes `utm_*`, `gclid`, `fbclid`, `srsltid`… from the link you click | on |
 | **Skip redirect pages** | Jumps through `google.com/url` and `youtube.com/redirect` interstitials. This also skips Google's "you are leaving Google" check. | on |
 | **Search URL cleaner** | Removes tracking parameters from the address bar. It leaves AI Mode (`udm=50`) alone, because AI Mode stores its conversation in those parameters. | on |
-| **Endless scroll** | Loads the next result page as you scroll. Only on plain result lists (All, Web, News, Videos, Forums, Books). It continues from the page you are on and stops at the last page or at a CAPTCHA. At most 10 extra pages. | on |
+| **Endless scroll** | Loads result pages one after another as you scroll, following Google's own *Next* link. Only on plain result lists (All, Web, News, Videos, Forums, Books). It continues from the page you are on and stops at the last page, at a CAPTCHA or after 3 failed loads. Each page gets a *Page N* divider that links to it, and its thumbnails. The pager at the bottom follows the last page loaded. | on |
 | **Search blocklist** | Hides results from domains you list (one per line, `https://` and paths are accepted). The optional *Social media* preset adds 6 domains. Matching uses the real link first, then the visible domain. | empty |
 | **Region override** | Forces a country (`gl=`) on Google and YouTube | off |
-| **Papyrus font** (`Alt+P`) | Papyrus with larger text, on Google Search/News and YouTube only. Icons stay icons. | on |
+| **Papyrus font** (`Alt+P`) | Papyrus with larger text, on Google Search/News and YouTube only. Icons stay icons. Off means the sites' normal fonts. | off |
 
 ### YouTube
 
 | Feature | What it does | Default |
 |---|---|---|
+| **Enable on YouTube** | Off: the suite leaves every YouTube page alone (no ad handling, no layout changes, nothing). `Alt+S` still opens the settings there, to switch it back on. Applies on reload. | on |
 | **Ads** | Hides ad slots and clicks *Skip*. Unskippable ads are muted, blurred and fast-forwarded (16×). Afterwards your speed, mute state and volume come back. | on |
 | **Anti-adblock / Premium nag** | Removes that one dialog and its dark backdrop, and resumes the video. Other menus and dialogs are not touched. | on |
 | **"Still watching?"** | A small activity signal stops the prompt from appearing. If it appears anyway, it is answered only if it opened while you were idle, paused the video and has no *Cancel* button. Real questions (Unsubscribe, Delete…) are never answered for you. | on |
@@ -51,8 +52,9 @@ On Google it removes click tracking, including the new encrypted `/goto` result 
 | **Search-only home** | Replaces the home feed with a centred search box and links to Subscriptions, History, Watch later, Playlists and You. A video still playing in the miniplayer is paused. Not on YouTube Music. | on |
 | **Autoplay next off** | Turns off *Up next* autoplay (playlists still advance). Channel trailers and the *Join* video are paused when they start by themselves. | on |
 | **Block hover previews** | Thumbnails don't play on hover | on |
-| **Old-style UI** | Reverts rounded corners and the post-2022 layout (www.youtube.com) | always |
-| **Focus mode** (`Alt+F`) | Hides the sidebar, comments and end cards on watch pages | on |
+| **Old YouTube layout** | Reverts rounded corners and the post-2022 layout (www.youtube.com). It works by switching YouTube's experiment flags, and current YouTube can answer with an empty comments or recommendations column. Applies on reload. | off |
+| **Focus mode** (`Alt+F`) | Hides the recommendations sidebar, end cards and end screens on watch pages. Comments stay. | off |
+| **Hide comments** | Hides the comments section on watch pages | off |
 | **Grid columns** | Videos per row on home/subscriptions (3–6). Smaller screens can lower it, never raise it. | 5 |
 | **Remaining time** | Time left, adjusted for playback speed | on |
 | **Default speed** (`Alt+1`–`4`) | 1× / 1.5× / 2× / 3×, applied through YouTube's own player, so its speed menu agrees | 1× |
@@ -61,6 +63,8 @@ On Google it removes click tracking, including the new encrypted `/goto` result 
 | **Reduce animations** | Removes ripples and transitions | off |
 
 Embedded YouTube players on other sites get ad handling and SponsorBlock only. YouTube Music gets no search home, default speed, theater or fullscreen.
+
+> **Want the recommendations?** Two switches remove them: *Focus mode* hides the sidebar next to a video, and *Search-focused home page* replaces the home feed. Both are in the panel (`Alt+S`). Focus mode is off by default since 4.2.0. The search home stays on by default.
 
 ---
 
@@ -71,7 +75,7 @@ Embedded YouTube players on other sites get ad handling and SponsorBlock only. Y
 | `Alt+S` or `Ctrl+?` | everywhere | Open settings |
 | `Esc` | settings | Close settings |
 | `Alt+P` | Google Search/News, YouTube | Toggle the Papyrus font |
-| `Alt+F` | YouTube | Toggle focus mode |
+| `Alt+F` | YouTube | Toggle focus mode (hide recommendations) |
 | `Alt+1` … `Alt+4` | YouTube watch page | Speed 1× / 1.5× / 2× / 3× (also saved as the default) |
 
 The shortcuts read the physical key (`KeyboardEvent.code`) when the typed character is not a plain letter or digit. So macOS `Option` (which types `ß`, `π`…) and AZERTY digits work too.
@@ -80,17 +84,31 @@ The shortcuts read the physical key (`KeyboardEvent.code`) when the typed charac
 
 ## Notes and gotchas
 
-- **Most settings apply on *Save*.** Endless scroll and the region override apply on the next page load.
+- **Most settings apply on *Save*.** *Enable on YouTube*, *Old YouTube layout*, endless scroll and the region override apply on the next page load.
 - **Settings are per site.** They live in `localStorage`, so google.com, google.co.uk and youtube.com each keep their own copy. Moving them to `GM_setValue` would need a `@grant`, which would move the script out of page context and break the anti-tracking hooks.
 - **SponsorBlock is the only feature that talks to a third party** (`sponsor.ajay.app`). Turn it off under *Skip & Clean* if you want none.
 - **When a `/goto` link can't be resolved** (Google changed its page data), the blocklist falls back to the domain shown under the result.
-- **On YouTube, `Alt+F` belongs to focus mode**, so it no longer opens Chrome's menu there. `Alt+E` still does.
+- **On YouTube, `Alt+F` belongs to focus mode**, so it no longer opens Chrome's menu there. `Alt+E` still does. With *Enable on YouTube* off, `Alt+F` is Chrome's again.
+- **Embedded players on other sites cannot see your youtube.com settings.** Browsers give a YouTube player inside another site its own storage, so it uses the defaults. With *Enable on YouTube* off, those players still get ad handling and SponsorBlock.
+- **Endless scroll only stitches pages together.** The added pages are plain HTML: Google's scripts don't run in them, so "People also ask" boxes and *About this result* menus there don't open. Click the *Page N* divider to open that page normally.
 
 ---
 
-## What changed in 4.1.0
+## What changed in 4.2.0
 
-These are the bugs in 3.7.0 that most users would have hit. The full list is in the changelog at the top of the script.
+- **Endless scroll stopped after one extra page.** It looked for Google's *Next* link in the fetched page only after removing the footer that holds it and moving the results out. It found nothing and concluded "last page". It now reads the link first and follows it, the way [Pagetual](https://github.com/hoothin/UserScripts/tree/master/Pagetual) does. Added pages also get their thumbnails back, and Google's ads and "Did you mean" are no longer repeated on each one.
+- **Comments and recommendations disappeared on YouTube.** Two causes:
+  - The old-layout module had never run in 3.7.0, because of a corrupted line. 4.1.0 fixed that line, so the module ran for the first time, and the experiment flags it sets can leave those columns empty on today's YouTube. It is now the opt-in *Old YouTube layout* switch.
+  - Focus mode, on by default, hid both the sidebar and the comments. It is now off by default and hides only the recommendations. Comments have their own *Hide comments* switch.
+- **New *Enable on YouTube* switch** for people who prefer another YouTube extension.
+- **Papyrus is off by default.** Your saved settings get a one-time reset of Papyrus and focus mode, because a saved config stores the old defaults as if you had chosen them. Turn either back on with `Alt+P` / `Alt+F` and it stays on.
+- **Broken icons on Google Maps** came from 3.7.0, which put Papyrus on every Google page, including Maps' icon font. Since 4.1.0 the suite doesn't touch Maps' fonts. If icons still break on 4.2.0, please report it.
+
+Each of these has a check in [`tests/harness.js`](./tests/harness.js): 38/38 pass on 4.2.0. The 9 new checks fail on 4.1.0, except the Maps one, which already passed there (it fails on 3.7.0).
+
+### Earlier: what changed in 4.1.0
+
+These are the 3.7.0 bugs that most users would have hit. The full list is in the changelog at the top of the script.
 
 - **3.7.0 had been pasted through a Markdown renderer.** `'www.youtube.com'` became `'[www.youtube.com](https://www.youtube.com)'` in 5 places, so the old-UI module never ran and two link decoders never matched.
 - **It confirmed dialogs by itself.** The "Still watching?" code hid and clicked *every* confirm dialog, including Unsubscribe and Delete playlist.
@@ -105,8 +123,6 @@ These are the bugs in 3.7.0 that most users would have hit. The full list is in 
   - Papyrus turned icons into words;
   - the shortcuts were dead on macOS.
 
-Each of these was reproduced in headless Chromium before the fix and checked after it: [`tests/harness.js`](./tests/harness.js) gives 1/29 on 3.7.0 and 29/29 on 4.1.0.
-
 ---
 
 ## Credit
@@ -115,7 +131,7 @@ Built on work from the userscript community:
 
 - *Don't Track Me Google* (Rob--W, including its 4.30 `/goto` resolution);
 - *YouTube Non-Rounded Design*;
-- *Endless Google*;
+- *Endless Google*, and *Pagetual* (hoothin) for how 4.2.0 pages through Google;
 - *YouTube and Google region setter*;
 - *Simple Sponsor Skipper*;
 - *youtube-classic* (adamlui);
