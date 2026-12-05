@@ -11,8 +11,9 @@
 // Stub pages are served at the REAL hostnames: the script gates almost everything on
 // location.hostname, so a localhost page would exercise nothing. The userscript is inlined at the
 // top of <head> (document-start); check 1 uses addInitScript, which runs before <html> exists.
-// Kinds: 'bug' = a defect of 3.7.0 that must stay fixed; 'feature' = behaviour that must keep working.
-// Result on 3.7.0: 1/29. On 4.1.0: 29/29.
+// Kinds: 'bug' = a defect (of 3.7.0, or from 30 on of 4.1.0) that must stay fixed; 'feature' =
+// behaviour that must keep working.
+// Results on all 38: 3.7.0 2/38 (1/29 on checks 1-29), 4.1.0 30/38, 4.2.0 38/38.
 const { chromium } = require('playwright');
 const fs = require('fs');
 
@@ -24,7 +25,7 @@ const INLINE_US = '<script>' + SRC.replace(/<\/script/gi, '<\\/script') + '</scr
 // ---------- stub page builders ----------
 function doc(body, opts = {}) {
     const pre = opts.settings
-        ? '<script>localStorage.setItem("__pyt_suite_settings__",' + JSON.stringify(JSON.stringify(Object.assign({ settingsVersion: 2 }, opts.settings))) + ');</script>'
+        ? '<script>localStorage.setItem("__pyt_suite_settings__",' + JSON.stringify(JSON.stringify(Object.assign({ settingsVersion: 3 }, opts.settings))) + ');</script>'
         : '';
     const us = opts.inject === false ? '' : INLINE_US;
     return '<!doctype html><html><head>' + pre + us + (opts.head || '') + '</head><body>' + body + (opts.tail || '') + '</body></html>';
@@ -129,7 +130,7 @@ let browser;
 
     // 5. reCAPTCHA iframe on a third-party page: no gear / no Papyrus inside the widget.
     await test('recaptcha-iframe-untouched', 'bug', async ({ page, serve }) => {
-        serve('https://www.google.com/recaptcha/', { body: doc('<div style="width:300px;height:74px">captcha</div>') });
+        serve('https://www.google.com/recaptcha/', { body: doc('<div style="width:300px;height:74px">captcha</div>', { settings: { papyrusFont: true } }) });
         serve('https://shop.example/', { body: doc('<iframe id="f" src="https://www.google.com/recaptcha/api2/anchor?k=x" width="304" height="78"></iframe>', { inject: false }) });
         await page.goto('https://shop.example/');
         await sleep(1200);
@@ -140,7 +141,7 @@ let browser;
 
     // 6. Gmail with Trusted Types enforced: no exceptions, no gear over the UI, no Papyrus.
     await test('gmail-trusted-types', 'bug', async ({ page, serve }) => {
-        serve('https://mail.google.com/', { body: doc('<div role="main">inbox</div>'), headers: { 'Content-Security-Policy': "require-trusted-types-for 'script'" } });
+        serve('https://mail.google.com/', { body: doc('<div role="main">inbox</div>', { settings: { papyrusFont: true } }), headers: { 'Content-Security-Policy': "require-trusted-types-for 'script'" } });
         await page.goto('https://mail.google.com/mail/u/0/');
         await sleep(1500);
         const st = await page.evaluate(() => ({ gear: !!document.getElementById('pyt-gear-btn'), papyrus: document.documentElement.classList.contains('pyt-papyrus') }));
@@ -201,9 +202,9 @@ let browser;
         return { pass: now === u, detail: now };
     });
 
-    // 12. Old-UI module actually runs on www.youtube.com.
+    // 12. Old-UI module actually runs on www.youtube.com (when chosen: opt-in since 4.2.0).
     await test('youtube-old-ui-runs', 'bug', async ({ page, serve }) => {
-        serve('https://www.youtube.com/', { body: doc('<ytd-app></ytd-app>') });
+        serve('https://www.youtube.com/', { body: doc('<ytd-app></ytd-app>', { settings: { oldYouTubeUI: true } }) });
         await page.goto('https://www.youtube.com/');
         await sleep(300);
         const ok = await page.evaluate(() => !!document.getElementById('__pyt_old_style_ui'));
@@ -347,7 +348,7 @@ let browser;
 
     // 24. Papyrus: never on icon-font glyphs.
     await test('papyrus-skips-icon-fonts', 'bug', async ({ page, serve }) => {
-        serve('https://www.google.com/', { body: doc('<p id="txt">hello</p><span id="mi" class="material-icons">search</span><i id="gs" class="google-symbols">close</i>', { head: '<style>.material-icons{font-family:"Material Icons"}.google-symbols{font-family:"Google Symbols"}</style>' }) });
+        serve('https://www.google.com/', { body: doc('<p id="txt">hello</p><span id="mi" class="material-icons">search</span><i id="gs" class="google-symbols">close</i>', { settings: { papyrusFont: true }, head: '<style>.material-icons{font-family:"Material Icons"}.google-symbols{font-family:"Google Symbols"}</style>' }) });
         await page.goto('https://www.google.com/search?q=t');
         await sleep(300);
         const st = await page.evaluate(() => ({ txt: getComputedStyle(document.getElementById('txt')).fontFamily, mi: getComputedStyle(document.getElementById('mi')).fontFamily, gs: getComputedStyle(document.getElementById('gs')).fontFamily }));
@@ -357,8 +358,8 @@ let browser;
 
     // 25. Live-chat iframe on a watch page: the suite must not run a second copy inside it.
     await test('live-chat-iframe-skipped', 'bug', async ({ page, serve }) => {
-        serve('https://www.youtube.com/live_chat', { body: doc('<yt-live-chat-app>chat</yt-live-chat-app>') });
-        serve('https://www.youtube.com/', { body: doc(PLAYER + '<iframe src="https://www.youtube.com/live_chat?v=abcdefghijk"></iframe>', { tail: VIDEO_SPY }) });
+        serve('https://www.youtube.com/live_chat', { body: doc('<yt-live-chat-app>chat</yt-live-chat-app>', { settings: { papyrusFont: true } }) });
+        serve('https://www.youtube.com/', { body: doc(PLAYER + '<iframe src="https://www.youtube.com/live_chat?v=abcdefghijk"></iframe>', { tail: VIDEO_SPY, settings: { papyrusFont: true } }) });
         await page.goto('https://www.youtube.com/watch?v=abcdefghijk');
         await sleep(800);
         const f = page.frames().find((fr) => fr.url().includes('/live_chat'));
@@ -418,6 +419,154 @@ let browser;
         await sleep(100);
         const afterOwn = await page.evaluate(() => window.__tv.paused);
         return { pass: afterNav === true && afterOwn === false, detail: JSON.stringify({ pausedAfterNavClick: afterNav, pausedAfterOwnClick: afterOwn }) };
+    });
+
+    // ---------- 4.2.0 ----------
+    // A Google results page for the endless-scroll checks: 3 results, the top block (ads), the bottom
+    // block (related searches + Google's pager, as on today's google.com).
+    function serp(n, o = {}) {
+        const res = [1, 2, 3].map((i) => '<div class="g"><a href="https://site' + n + '-' + i + '.example/"><h3>Result ' + n + '.' + i + '</h3></a></div>').join('');
+        const pager = '<div role="navigation"><table class="AaVjTc" role="presentation"><tbody><tr>'
+            + (o.prev ? '<td><a id="pnprev" href="' + o.prev + '">Previous</a></td>' : '') + '<td>' + n + '</td>'
+            + (o.next ? '<td><a id="pnnext" href="' + o.next + '">Next</a></td>' : '') + '</tr></tbody></table></div>';
+        return '<div id="center_col"><div id="taw"><div id="tads">ad ' + n + '</div></div><div id="res"><div id="search"><div id="rso">' + res
+            + '<div style="height:' + (o.spacer === undefined ? 1500 : o.spacer) + 'px"></div>' + (o.extraRso || '') + '</div></div></div>'
+            + '<div id="botstuff"><div id="bres">related ' + n + '</div>' + pager + '</div></div>';
+    }
+
+    // 30. The old layout (it can empty the comments and recommendations columns) is off unless chosen.
+    await test('youtube-old-ui-off-by-default', 'bug', async ({ page, serve }) => {
+        serve('https://www.youtube.com/', { body: doc('<ytd-app></ytd-app>') });
+        await page.goto('https://www.youtube.com/');
+        await sleep(300);
+        const on = await page.evaluate(() => !!document.getElementById('__pyt_old_style_ui'));
+        return { pass: !on, detail: 'old-ui style present=' + on };
+    });
+
+    // 31. "Enable on YouTube" off: no styles, no home takeover, links left alone; Alt+S still opens the panel.
+    await test('youtube-disabled-leaves-page-alone', 'feature', async ({ page, serve }) => {
+        serve('https://www.youtube.com/', { body: doc('<ytd-app></ytd-app><a id="l" href="https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.net%2F">r</a>', { settings: { youtubeEnabled: false } }) });
+        await page.goto('https://www.youtube.com/');
+        await sleep(1300);
+        await page.dispatchEvent('#l', 'mousedown');
+        const st = await page.evaluate(() => ({ suiteCss: !!document.getElementById('__privacy_yt_suite_styles'), oldUi: !!document.getElementById('__pyt_old_style_ui'),
+            home: document.documentElement.classList.contains('pyt-search-home') || !!document.getElementById('pyt-home-search'),
+            href: document.getElementById('l').getAttribute('href') }));
+        await page.keyboard.press('Alt+KeyS');
+        await sleep(200);
+        st.panel = await page.evaluate(() => !!document.querySelector('#pyt-settings-overlay.active'));
+        const ok = !st.suiteCss && !st.oldUi && !st.home && /\/redirect\?/.test(st.href) && st.panel;
+        return { pass: ok, detail: JSON.stringify(st) };
+    });
+
+    // 32-33. Watch page: comments and recommendations show by default; focus mode hides only the
+    // recommendations; comments have their own switch.
+    const WATCH = '<ytd-app><ytd-watch-flexy><div id="primary" class="ytd-watch-flexy">' + PLAYER + '<ytd-comments id="comments">comments</ytd-comments></div>'
+        + '<div id="secondary" class="ytd-watch-flexy"><div id="related">recommendations</div></div></ytd-watch-flexy></ytd-app>';
+    const shown = () => ({ comments: getComputedStyle(document.getElementById('comments')).display !== 'none', recs: getComputedStyle(document.getElementById('secondary')).display !== 'none' });
+    await test('watch-comments-and-recs-by-default', 'bug', async ({ page, serve }) => {
+        serve('https://www.youtube.com/', { body: doc(WATCH, { tail: VIDEO_SPY }) });
+        await page.goto('https://www.youtube.com/watch?v=abcdefghijk');
+        await sleep(500);
+        const st = await page.evaluate(shown);
+        return { pass: st.comments && st.recs, detail: JSON.stringify(st) };
+    });
+    await test('focus-mode-hides-only-recs', 'feature', async ({ page, serve }) => {
+        serve('https://www.youtube.com/', { body: doc(WATCH, { tail: VIDEO_SPY, settings: { focusMode: true } }) });
+        await page.goto('https://www.youtube.com/watch?v=abcdefghijk');
+        await sleep(500);
+        const focus = await page.evaluate(shown);
+        await page.keyboard.press('Alt+KeyS'); await sleep(150);          // panel: tick "Hide Comments", Esc saves
+        await page.evaluate(() => { document.getElementById('pyt-hide-comments').checked = true; });
+        await page.keyboard.press('Escape'); await sleep(300);
+        const hidden = await page.evaluate(shown);
+        const ok = focus.comments && !focus.recs && !hidden.comments;
+        return { pass: ok, detail: 'focus=' + JSON.stringify(focus) + ' +hideComments=' + JSON.stringify(hidden) };
+    });
+
+    // 34. Papyrus is opt-in: the normal fonts by default.
+    await test('papyrus-off-by-default', 'feature', async ({ page, serve }) => {
+        serve('https://www.google.com/', { body: doc('<p id="txt">hello</p><div id="rso"></div>') });
+        await page.goto('https://www.google.com/search?q=t');
+        await sleep(300);
+        const st = await page.evaluate(() => ({ cls: document.documentElement.classList.contains('pyt-papyrus'), font: getComputedStyle(document.getElementById('txt')).fontFamily }));
+        return { pass: !st.cls && !/Papyrus/.test(st.font), detail: JSON.stringify(st) };
+    });
+
+    // 35. Google Maps: even with Papyrus on, its icon font (obfuscated class) is left alone.
+    await test('maps-icons-untouched', 'bug', async ({ page, serve }) => {
+        serve('https://www.google.com/maps', { body: doc('<span id="ic" class="Xq7bZ">directions</span><p id="txt">Paris</p>', { settings: { papyrusFont: true }, head: '<style>.Xq7bZ{font-family:"Google Symbols"}</style>' }) });
+        await page.goto('https://www.google.com/maps/place/Paris');
+        await sleep(500);
+        const st = await page.evaluate(() => ({ cls: document.documentElement.classList.contains('pyt-papyrus'), icon: getComputedStyle(document.getElementById('ic')).fontFamily,
+            text: getComputedStyle(document.getElementById('txt')).fontFamily, gear: !!document.getElementById('pyt-gear-btn') }));
+        return { pass: !st.cls && !/Papyrus/.test(st.icon) && !/Papyrus/.test(st.text) && !st.gear, detail: JSON.stringify(st) };
+    });
+
+    // 36. One-time reset of the old defaults: a saved 4.1 config (Papyrus + focus on) comes back off;
+    //     turning Papyrus on again is kept (the save records version 3, so the reset never repeats).
+    await test('settings-migration-v3', 'feature', async ({ page, serve }) => {
+        let loads = 0;
+        serve('https://www.google.com/', () => ({ body: doc('<p id="txt">hello</p><div id="rso"></div>', loads++ === 0 ? { settings: { settingsVersion: 2, papyrusFont: true, focusMode: true } } : {}) }));
+        await page.goto('https://www.google.com/search?q=t');
+        await sleep(300);
+        const first = await page.evaluate(() => document.documentElement.classList.contains('pyt-papyrus'));
+        await page.keyboard.press('Alt+KeyP');
+        await sleep(150);
+        const saved = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('__pyt_suite_settings__')); return { v: s.settingsVersion, papyrus: s.papyrusFont, focus: s.focusMode }; });
+        await page.goto('https://www.google.com/search?q=t2');
+        await sleep(300);
+        const after = await page.evaluate(() => document.documentElement.classList.contains('pyt-papyrus'));
+        const ok = first === false && saved.v === 3 && saved.papyrus === true && saved.focus === false && after === true;
+        return { pass: ok, detail: 'papyrus on load=' + first + ' saved=' + JSON.stringify(saved) + ' after reload=' + after };
+    });
+
+    // 37. Endless scroll keeps going page after page (4.1.0 stopped after one) and stops at the last.
+    await test('endless-loads-continuously', 'bug', async ({ page, serve, requests }) => {
+        serve((u) => /[?&]start=10(&|$)/.test(u), { body: doc(serp(2, { prev: '/search?q=t', next: '/search?q=t&start=20' }), { inject: false }) });
+        serve((u) => /[?&]start=20(&|$)/.test(u), { body: doc(serp(3, { prev: '/search?q=t&start=10', next: '/search?q=t&start=30' }), { inject: false }) });
+        serve((u) => /[?&]start=30(&|$)/.test(u), { body: doc(serp(4, { prev: '/search?q=t&start=20' }), { inject: false }) });
+        serve('https://www.google.com/', { body: doc(serp(1, { next: '/search?q=t&start=10' })) });
+        await page.goto('https://www.google.com/search?q=t');
+        await sleep(400);
+        for (let i = 0; i < 6; i++) { await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await sleep(500); }
+        const asked = (n) => requests.filter((u) => u.startsWith('https://www.google.com/search?') && new RegExp('[?&]start=' + n + '(&|$)').test(u)).length;
+        const got = { s10: asked(10), s20: asked(20), s30: asked(30), s40: asked(40) };
+        const st = await page.evaluate(() => {
+            const col = document.getElementById('center_col');
+            return {
+                results: document.querySelectorAll('.g').length,
+                dividers: Array.from(document.querySelectorAll('.pyt-page-divider a')).map((a) => a.textContent + ' ' + new URL(a.href).search).join(', '),
+                lastBlock: col.lastElementChild.id + ':' + (col.lastElementChild.textContent.match(/related \d/) || [''])[0],
+                pager: Array.from(document.querySelectorAll('a#pnnext, a#pnprev')).map((a) => a.id + '=' + a.getAttribute('href')).join(' '),
+                ads: document.querySelectorAll('#tads').length,
+            };
+        });
+        const ok = got.s10 === 1 && got.s20 === 1 && got.s30 === 1 && got.s40 === 0 && st.results === 12
+            && st.dividers === 'Page 2 ?q=t&start=10, Page 3 ?q=t&start=20, Page 4 ?q=t&start=30'
+            && st.lastBlock === 'botstuff:related 1' && st.pager === 'pnprev=/search?q=t&start=20' && st.ads === 1;
+        return { pass: ok, detail: JSON.stringify(got) + ' ' + JSON.stringify(st) };
+    });
+
+    // 38. Added pages get their thumbnails: Google's _setImagesSrc data: images and google.ldi URLs
+    //     (Google image hosts only), filled into that page and not into page 1's same-id images.
+    //     A short first page continues by itself, without a scroll.
+    await test('endless-fills-thumbnails', 'feature', async ({ page, serve }) => {
+        const scripts = String.raw`<script>(function(){var s='data:image/png;base64,iVBORw0KGgo\x3d';var ii=['dimg_1'];_setImagesSrc(ii,s);})();</script>`
+            + String.raw`<script>google.ldi={"dimg_2":"https://encrypted-tbn0.gstatic.com/images?q=tbn:abc&s","dimg_3":"https://tracker.example/p.png"};</script>`;
+        const imgs2 = '<img id="dimg_1"><img id="dimg_2"><img id="dimg_3"><img id="dimg_4" data-src="https://encrypted-tbn1.gstatic.com/images?q=tbn:zzz">';
+        serve((u) => /[?&]start=10(&|$)/.test(u), { body: doc(serp(2, { prev: '/search?q=t', extraRso: imgs2 }), { inject: false, tail: scripts }) });
+        serve('https://www.google.com/', { body: doc(serp(1, { next: '/search?q=t&start=10', spacer: 0, extraRso: '<img id="dimg_1" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">' })) });
+        await page.goto('https://www.google.com/search?q=t');
+        await sleep(1200);
+        const st = await page.evaluate(() => {
+            const p2 = document.getElementById('pyt_page_2');
+            const src = (sel) => { const el = p2 && p2.querySelector(sel); return el ? el.getAttribute('src') : 'missing'; };
+            return { d1: src('#dimg_1'), d2: src('#dimg_2'), d3: src('#dimg_3'), d4: src('#dimg_4'), page1: document.querySelector('#rso img#dimg_1').getAttribute('src') };
+        });
+        const ok = st.d1 === 'data:image/png;base64,iVBORw0KGgo=' && st.d2 === 'https://encrypted-tbn0.gstatic.com/images?q=tbn:abc&s'
+            && st.d3 === null && st.d4 === 'https://encrypted-tbn1.gstatic.com/images?q=tbn:zzz' && st.page1 === 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+        return { pass: ok, detail: JSON.stringify(st) };
     });
 
     await browser.close();
