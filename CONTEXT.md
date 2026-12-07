@@ -1,5 +1,5 @@
 # achma-learning/userscripts — AI Context File
-_Last synced: 2026-12-05 @ 3008c8b_
+_Last synced: 2026-12-07 @ f23f1f4 (+ suite 4.3.0)_
 
 ## 1. What This Is (Plain English)
 
@@ -35,7 +35,7 @@ await page.goto('https://www.youtube.com/shorts/ID?feature=share');
 
 `addInitScript` runs before `<html>` exists, the same as Tampermonkey's "instant" injection. That is the harshest case, so test it. For `@grant GM_*` scripts, shim `GM_getValue`/`GM_setValue` and inject with `page.addScriptTag`.
 
-The suite has this as a committed harness with 38 checks: `google-privacy-youtube-suite/tests/harness.js` (usage in that folder's CONTEXT.md §2). Its four YouTube-dialog checks also apply to `google-custom.js`:
+The suite has this as a committed harness with 41 checks: `google-privacy-youtube-suite/tests/harness.js` (usage in that folder's CONTEXT.md §2). Its four YouTube-dialog checks also apply to `google-custom.js`:
 
 ```bash
 node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dialog|still-watching|nag-removal|share-dialog'
@@ -57,8 +57,8 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
 
 | File | Lines | What it is |
 |---|---|---|
-| `google-privacy-youtube-suite/Google Privacy & YouTube Enhancement Suite.js` | 2.7k | **The flagship.** v4.2.0, built on the author's installed 3.7.0 (via 4.1.0). The repo's earlier 4.0.0 rewrite was never adopted and lives in git history. Public on Greasy Fork. Read its `CONTEXT.md` (§1 explains the two lines) before touching it. |
-| `google-privacy-youtube-suite/tests/harness.js` | 0.6k | The suite's Playwright harness, with 38 behavioural checks. Not shipped to users. |
+| `google-privacy-youtube-suite/Google Privacy & YouTube Enhancement Suite.js` | 2.8k | **The flagship.** v4.3.0, built on the author's installed 3.7.0 (via 4.1.0 and 4.2.0). The repo's earlier 4.0.0 rewrite was never adopted and lives in git history. Public on Greasy Fork. Read its `CONTEXT.md` (§1 explains the two lines) before touching it. |
+| `google-privacy-youtube-suite/tests/harness.js` | 0.7k | The suite's Playwright harness, with 41 behavioural checks. Not shipped to users. |
 | `google-custom.js` | 3.0k | The **older sibling fork** of the suite (v4.3.x). Same module numbers. Auto-updates from `main`. |
 | `claude-automation.js` | 0.8k | claude.ai: schedule one send, or run a queue of prompts with random gaps. Resumes when the usage limit resets. Uses `GM_*` storage. |
 | `YouTube Transcript Downloader.js` | 0.4k | A floating button / `Ctrl+Shift+D` that saves captions as a `.txt` with timestamps. |
@@ -119,7 +119,8 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
 
 ## 7. Current State
 
-- **Last shipped:** branch `claude/compassionate-volta-cvw3wf`.
+- **Last shipped:** **Privacy Suite v4.3.0** (branch `claude/gifted-cori-361wg2`). It adds a YouTube link cleaner (Module 15, on by default): video links and the address bar lose `&pp=` (it encodes your search), `&si=` and `&feature=`. Harness: 41/41.
+- **Before that:** branch `claude/compassionate-volta-cvw3wf`.
   - **Privacy Suite v4.2.0** answers the author's feedback on 4.1.0:
     - endless scroll pages on and on (4.1.0 stopped after one page);
     - an "Enable on YouTube" master switch;
@@ -129,10 +130,10 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
   - **Privacy Suite v4.1.0** (before it) fixed 3.7.0's bugs (harness: 1/29 → 29/29), resolves Google's encrypted `/goto` links locally and adds ideas from issue #22's references.
   - **google-custom 4.3.2** gets the suite's YouTube dialog fixes.
 - **Next up:**
-  1. Check the suite's endless scroll and YouTube switches on the live sites (the harness uses stubs).
-  2. Publish the suite's 4.2.0 to Greasy Fork (it serves 3.4.0), and fix the `index.html` label.
-  3. Decide which features of the unadopted suite 4.0.0 to port onto 4.2.0 (suite CONTEXT.md §1).
-  4. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6).
+  1. Check the suite's endless scroll, YouTube switches and link cleaner on the live sites (the harness uses stubs).
+  2. Publish the suite's 4.3.0 to Greasy Fork (it serves 3.4.0), and fix the `index.html` label.
+  3. Decide which features of the unadopted suite 4.0.0 to port onto 4.3.0 (suite CONTEXT.md §1).
+  4. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6). The suite's Module 15 (YouTube link cleaner) is not in `google-custom.js` either.
   5. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube.
 
 ### Known open bugs (not fixed yet, smallest first)

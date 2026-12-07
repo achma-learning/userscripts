@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Google Privacy & YouTube Enhancement Suite
 // @namespace    privacy-yt-suite
-// @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube (can be switched off): search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, autoplay off, optional old UI, focus mode, grid, region setter
-// @version      4.2.0
+// @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube (can be switched off): search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, clean video links (no &pp=), autoplay off, optional old UI, focus mode, grid, region setter
+// @version      4.3.0
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=YouTube.com
 // @license      MIT
 // @run-at       document-start
@@ -215,7 +215,7 @@
 // ==/UserScript==
 
 /*
- * Google Privacy & YouTube Enhancement Suite v4.2.0
+ * Google Privacy & YouTube Enhancement Suite v4.3.0
  *
  *  MODULE 1  Google Anti-Track (+ outbound tracking-param stripping)
  *  MODULE 2  YouTube Old Style UI (opt-in)   MODULE 8  Productivity (speed/theater/fullscreen)
@@ -225,8 +225,18 @@
  *  MODULE 7  Region Setter                   MODULE 12 Search Blocklist (href + visible-domain)
  *  MODULE 13 Redirect-page skipper (Google /url, YouTube /redirect)
  *  MODULE 14 SponsorBlock skipper (privacy-preserving hash-prefix lookups)
+ *  MODULE 15 YouTube link cleaner (&pp=, &si=, &feature= off links and the address bar)
  *  FEATURE   Search-only home, grid, hover-preview blocker + pause, autoplay-next off,
  *            search-shelf cleanup, reduce animations, settings panel (Alt+S / Ctrl+?)
+ *
+ * v4.3.0
+ *  NEW
+ *  - "Clean YouTube Links" (Links & Privacy, on by default): video, playlist and channel links and
+ *    the address bar lose &pp=, &si= and &feature=, so a copied link is just watch?v=ID. pp is a
+ *    base64 protobuf that, on a link from a search, holds the search itself (pp=ygUBdA%3D%3D = "t");
+ *    si ties a shared link to whoever shared it. t, list, index, lc and ab_channel stay. A left click
+ *    is cleaned in history.pushState/replaceState (YouTube's router never reads the href); hover,
+ *    "Copy link address", middle-click and drag go through the href, cleaned as YouTube writes it.
  *
  * v4.2.0
  *  FIXED
@@ -346,7 +356,7 @@ const ENV = Object.freeze({
     isGoogleSearch: /^(www\.)?google\.[a-z.]+$/.test(location.hostname),
     isGoogleNews: location.hostname === 'news.google.com',
 });
-const SUITE_VERSION = '4.2.0';
+const SUITE_VERSION = '4.3.0';
 
 // ============================================================
 // SHARED: Frame guard
@@ -393,6 +403,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     cleanSearchShelves: true,
     skipRedirectPages: true,
     cleanOutboundLinks: true,
+    cleanYouTubeLinks: true,
     reduceMotion: false,
     youtubeEnabled: true,
     oldYouTubeUI: false,
@@ -865,6 +876,8 @@ function createSettingsPanel() {
         toggle('pyt-skip-redirect', SUITE_SETTINGS.skipRedirectPages)));
     panel.appendChild(settingRow('Strip Tracking From Outbound Links', 'Remove utm_*, gclid, fbclid, srsltid ... when you click external links',
         toggle('pyt-clean-links', SUITE_SETTINGS.cleanOutboundLinks)));
+    panel.appendChild(settingRow('Clean YouTube Links', 'Remove &pp= (it encodes your search), &si= and &feature= from video links and the address bar, so a copied link is just watch?v=ID (t, list and index stay)',
+        toggle('pyt-clean-yt-links', SUITE_SETTINGS.cleanYouTubeLinks), true));
 
     // Ads
     panel.appendChild(sectionTitle('Ad Handling'));
@@ -919,6 +932,7 @@ function saveAndCloseSettings() {
     SUITE_SETTINGS.reduceMotion = $('pyt-reduce-motion').checked;
     SUITE_SETTINGS.skipRedirectPages = $('pyt-skip-redirect').checked;
     SUITE_SETTINGS.cleanOutboundLinks = $('pyt-clean-links').checked;
+    SUITE_SETTINGS.cleanYouTubeLinks = $('pyt-clean-yt-links').checked;
     _saveSettings(SUITE_SETTINGS);
 
     applyPapyrusFont();
@@ -2670,5 +2684,124 @@ else sbLoad();
 
 }); // END Module 14
 } // end if YouTube
+
+
+// ============================================================
+// MODULE 15: YOUTUBE LINK CLEANER  (&pp=, &si=, &feature=)
+// YouTube puts tracking into its own links. pp ("player params") is a base64 protobuf, and on a
+// link from a search it holds the search itself: pp=ygUBdA%3D%3D is field 89 = "t". Copy that link
+// and your search travels with it. si ties a shared link to whoever shared it; feature says where a
+// click came from. None of the three changes what plays.
+// YouTube navigates in two ways, so there are two places to clean:
+//  - A left click goes through YouTube's router, which never reads the link: it pushState()s a URL
+//    built from its own data, pp included. So the URL is cleaned inside history.pushState /
+//    replaceState, and once more after each navigation, for a pushState another script saved
+//    before this one wrapped it.
+//  - Hover (status bar), "Copy link address", middle/Ctrl-click and drag use the href. So hrefs are
+//    cleaned as YouTube writes them, and again when you reach for a link (that also covers links in
+//    shadow roots, which no document-level observer sees).
+// Kept on purpose: t, list, index, lc... (they change what plays) and ab_channel (ad blockers use
+// it to allow-list a channel).
+// ============================================================
+if (YT_ON && !IN_FRAME) {
+_safeRun('Module15:YouTubeLinkCleaner', function () {
+
+const YT_TRACK_PARAMS = ['pp', 'si', 'feature'];
+const YT_TRACK_HINT = /[?&](?:pp|si|feature)=/;                 // cheap test before any parsing
+const YT_HOST = /^(?:[\w-]+\.)*(?:youtube\.com|youtube-nocookie\.com|youtu\.be)$/;
+// Pages that show a video, a playlist or a channel. Elsewhere (/signin, /redirect...) "feature"
+// can be part of how the page works, so those URLs keep everything.
+const YT_CONTENT_PATH = /^\/(?:watch|playlist)$|^\/(?:shorts|live|clip|channel|c|user)\/|^\/@/;
+
+// The URL without YouTube's tracking parameters, otherwise exactly as written: a relative href
+// stays relative (the Shorts CSS matches a[href^="/shorts"]) and the other parameters keep their
+// order and encoding (URLSearchParams would re-encode them). The same string when there is
+// nothing to remove.
+function stripYTTracking(raw) {
+    if (typeof raw !== 'string' || !YT_TRACK_HINT.test(raw)) return raw;
+    const q = raw.indexOf('?'), h = raw.indexOf('#');
+    if (q === -1 || (h !== -1 && h < q)) return raw;            // the match was inside the #fragment
+    let u;
+    try { u = new URL(raw, location.href); } catch (e) { return raw; }
+    if (!YT_HOST.test(u.hostname)) return raw;                  // another site's parameters are its own
+    if (u.hostname !== 'youtu.be' && !YT_CONTENT_PATH.test(u.pathname)) return raw;
+    const end = h === -1 ? raw.length : h;
+    const parts = raw.slice(q + 1, end).split('&');
+    const kept = parts.filter(function (p) { return YT_TRACK_PARAMS.indexOf(p.split('=')[0]) === -1; });
+    if (kept.length === parts.length) return raw;
+    return raw.slice(0, q) + (kept.length ? '?' + kept.join('&') : '') + raw.slice(end);
+}
+
+// --- Address bar ---
+// Wrapped on History.prototype, so a call made through the prototype is seen as well. The state
+// object passes through untouched: YouTube keeps its navigation data in it and reads it back on
+// Back/Forward.
+['pushState', 'replaceState'].forEach(function (name) {
+    const orig = History.prototype[name];
+    if (typeof orig !== 'function') return;
+    History.prototype[name] = function (state, title, url) {
+        if (url != null && SUITE_SETTINGS.cleanYouTubeLinks) {
+            const s = String(url), c = stripYTTracking(s);
+            if (c !== s) return orig.call(this, state, title, c);
+        }
+        return orig.apply(this, arguments);
+    };
+});
+function cleanAddressBar() {
+    if (!SUITE_SETTINGS.cleanYouTubeLinks) return;
+    const cur = location.pathname + location.search + location.hash;
+    const c = stripYTTracking(cur);
+    if (c === cur) return;
+    try { history.replaceState(history.state, '', c); } catch (e) {}
+}
+
+// --- Links ---
+const TRACKED_LINK_SEL = 'a[href*="pp="], a[href*="si="], a[href*="feature="]';
+function cleanLink(a) {
+    const raw = a.getAttribute('href');
+    const c = stripYTTracking(raw);
+    if (c !== raw) a.setAttribute('href', c);
+}
+function cleanLinksIn(root) {
+    if (root.tagName === 'A') cleanLink(root);
+    const as = root.querySelectorAll ? root.querySelectorAll(TRACKED_LINK_SEL) : [];
+    for (let i = 0; i < as.length; i++) cleanLink(as[i]);
+}
+// Its own observer: the shared one batches per frame and does not watch attributes. YouTube
+// reuses items (results, recommendations) by rewriting their href, and fills new items before
+// inserting them, so both href changes and added subtrees count. Runs before the next paint.
+const linkObserver = new MutationObserver(function (records) {
+    if (!SUITE_SETTINGS.cleanYouTubeLinks) return;
+    for (let i = 0; i < records.length; i++) {
+        const r = records[i];
+        if (r.type === 'attributes') { if (r.target.tagName === 'A') cleanLink(r.target); continue; }
+        for (let j = 0; j < r.addedNodes.length; j++) { if (r.addedNodes[j].nodeType === 1) cleanLinksIn(r.addedNodes[j]); }
+    }
+});
+linkObserver.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+
+// The moment you reach for a link. composedPath() also sees into shadow roots.
+function cleanLinkInEvent(e) {
+    if (!SUITE_SETTINGS.cleanYouTubeLinks) return;
+    const path = e.composedPath ? e.composedPath() : [];
+    for (let i = 0; i < path.length; i++) { if (path[i].tagName === 'A') { cleanLink(path[i]); return; } }
+}
+['mouseover', 'focusin', 'mousedown', 'touchstart', 'contextmenu', 'auxclick'].forEach(function (t) {
+    document.addEventListener(t, cleanLinkInEvent, { capture: true, passive: true });
+});
+
+document.addEventListener('yt-navigate-finish', cleanAddressBar);
+window.addEventListener('popstate', function () { setTimeout(cleanAddressBar, 0); });   // after YouTube has handled it
+document.addEventListener('pyt-settings-changed', function () {
+    cleanAddressBar();
+    if (SUITE_SETTINGS.cleanYouTubeLinks) cleanLinksIn(document);
+});
+// A page opened with pp in its URL (a pasted link): the request already carried it, so this only
+// tidies the address bar, once the page is parsed rather than while YouTube starts up.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', cleanAddressBar, { once: true });
+else cleanAddressBar();
+
+}); // END Module 15
+} // end if YouTube, top window
 
 })(); // END IIFE

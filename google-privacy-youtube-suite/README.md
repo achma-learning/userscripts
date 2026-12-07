@@ -4,12 +4,12 @@
 
 On Google it removes click tracking, including the new encrypted `/goto` result links. It also cleans URLs, loads result pages one after another as you scroll and hides the sites you block. On YouTube it skips and mutes ads, removes Shorts, replaces the home feed with a search box, and skips sponsor segments. It also stops videos from playing on their own. If you customise YouTube with another extension (Unhook, for example), you can switch the whole YouTube side off.
 
-- **Version:** 4.2.0
+- **Version:** 4.3.0
 - **License:** MIT
 - **Greasy Fork:** https://greasyfork.org/en/scripts/568928
 - **Dependencies:** none. One file, no build step, no `@require`, `@grant none`.
 
-> **Which line is this?** 4.2.0 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.2.0](#what-changed-in-420).
+> **Which line is this?** 4.3.0 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0 → 4.3.0). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.3.0](#what-changed-in-430).
 
 ---
 
@@ -49,6 +49,7 @@ On Google it removes click tracking, including the new encrypted `/goto` result 
 | **"Still watching?"** | A small activity signal stops the prompt from appearing. If it appears anyway, it is answered only if it opened while you were idle, paused the video and has no *Cancel* button. Real questions (Unsubscribe, Delete…) are never answered for you. | on |
 | **SponsorBlock skipper** | Skips sponsor segments (or also self-promo, intros, outros, previews, reminders). Only 4 hex characters of `SHA-256(videoId)` leave your browser. Segments submitted for a different video length are ignored. | on |
 | **Anti-Shorts** | Hides Shorts shelves, tiles and guide entries. Shorts links open as normal watch pages, already at the click. | on |
+| **Clean YouTube links** | Video, playlist and channel links and the address bar lose `&pp=` (it encodes your search), `&si=` and `&feature=`. A copied link is just `watch?v=ID`. `t`, `list`, `index` and `ab_channel` stay. | on |
 | **Search-only home** | Replaces the home feed with a centred search box and links to Subscriptions, History, Watch later, Playlists and You. A video still playing in the miniplayer is paused. Not on YouTube Music. | on |
 | **Autoplay next off** | Turns off *Up next* autoplay (playlists still advance). Channel trailers and the *Join* video are paused when they start by themselves. | on |
 | **Block hover previews** | Thumbnails don't play on hover | on |
@@ -93,6 +94,13 @@ The shortcuts read the physical key (`KeyboardEvent.code`) when the typed charac
 - **Endless scroll only stitches pages together.** The added pages are plain HTML: Google's scripts don't run in them, so "People also ask" boxes and *About this result* menus there don't open. Click the *Page N* divider to open that page normally.
 
 ---
+
+## What changed in 4.3.0
+
+- **YouTube links no longer carry your search.** Every video link YouTube gives you ends in `&pp=…`. That value is a small base64-encoded record (protobuf), and on a link from a search results page it contains the search itself: `pp=ygUBdA%3D%3D` decodes to field 89 = `"t"`. Copy and share such a link and the person you send it to can read what you searched for. The new *Clean YouTube links* switch (*Links & Privacy*, on by default) removes `pp`, plus `si` (it ties a shared link to the account that shared it) and `feature` (where the click came from). None of the three changes what plays. Timestamps (`t`), playlists (`list`, `index`), highlighted comments (`lc`) and `ab_channel` (ad blockers allow-list channels with it) are kept.
+- **Both ways of opening a video are covered.** A left click goes through YouTube's own router, which never looks at the link: it writes the address from its own data with `history.pushState`, so the suite cleans the address there. Hover, *Copy link address*, middle-click and drag use the link itself, so the suite cleans each link as YouTube writes it, and once more when you reach for it.
+
+Each part has a check in [`tests/harness.js`](./tests/harness.js) (checks 39–41): 41/41 pass on 4.3.0, and 4.2.0 fails all 3 new ones.
 
 ## What changed in 4.2.0
 
