@@ -14,6 +14,7 @@
 // Kinds: 'bug' = a defect (of 3.7.0, or from 30 on of 4.1.0) that must stay fixed; 'feature' =
 // behaviour that must keep working.
 // Results on all 38: 3.7.0 2/38 (1/29 on checks 1-29), 4.1.0 30/38, 4.2.0 38/38.
+// Checks 39-41 (YouTube link cleaning) are 4.3.0's: 4.2.0 gives 38/41, 4.3.0 41/41.
 const { chromium } = require('playwright');
 const fs = require('fs');
 
@@ -566,6 +567,119 @@ let browser;
         });
         const ok = st.d1 === 'data:image/png;base64,iVBORw0KGgo=' && st.d2 === 'https://encrypted-tbn0.gstatic.com/images?q=tbn:abc&s'
             && st.d3 === null && st.d4 === 'https://encrypted-tbn1.gstatic.com/images?q=tbn:zzz' && st.page1 === 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+        return { pass: ok, detail: JSON.stringify(st) };
+    });
+
+    // ---------- 4.3.0: YouTube link cleaning (pp = your search as base64 protobuf, si, feature) ----------
+    // 39. They come off video, playlist and channel links, and nothing else does: t, list, index and
+    //     ab_channel stay, other sites' links and other YouTube pages (/signin) are not touched, and a
+    //     relative href stays relative (the Shorts CSS matches a[href^="/shorts"]). Links YouTube writes
+    //     later (a new result, a recycled item) are cleaned too, and a link inside a shadow root, which
+    //     no document-level observer sees, at the moment it is pressed.
+    await test('youtube-clean-links-hrefs', 'feature', async ({ page, serve }) => {
+        const cases = [
+            ['a1', '/watch?v=dHp0Qwng0eE&pp=ygUBdA%3D%3D', '/watch?v=dHp0Qwng0eE'],
+            ['a2', '/watch?v=abcdefghijk&list=PLx&index=2&pp=iAQB&t=42s', '/watch?v=abcdefghijk&list=PLx&index=2&t=42s'],
+            ['a3', 'https://www.youtube.com/watch?pp=X&v=abcdefghijk#c', 'https://www.youtube.com/watch?v=abcdefghijk#c'],
+            ['a4', 'https://youtu.be/abcdefghijk?si=SHAREID&t=5', 'https://youtu.be/abcdefghijk?t=5'],
+            ['a5', '/playlist?list=PLx&si=SHAREID&feature=shared', '/playlist?list=PLx'],
+            ['a6', '/watch?v=abcdefghijk&ab_channel=Chan&pp=X', '/watch?v=abcdefghijk&ab_channel=Chan'],
+            ['ext', 'https://shop.example/item?feature=red&si=1&pp=2', 'https://shop.example/item?feature=red&si=1&pp=2'],
+            ['sign', '/signin?next=%2F&feature=sign_in_button', '/signin?next=%2F&feature=sign_in_button'],
+            ['sh', '/shorts/abcdefghijk?pp=ygUBdA%3D%3D', '/shorts/abcdefghijk'],
+            ['rec', '/watch?v=abcdefghijk', '/watch?v=yyyyyyyyyyy'],
+            ['dyn', null, '/watch?v=zzzzzzzzzzz'],
+        ];
+        const link = (id, h) => '<a id="' + id + '" href="' + h.replace(/&/g, '&amp;') + '">' + id + '</a>';
+        const body = cases.filter((c) => c[1] && c[0] !== 'sh').map((c) => link(c[0], c[1])).join('')
+            + '<ytd-video-renderer id="vr">' + link('sh', cases.find((c) => c[0] === 'sh')[1]) + '</ytd-video-renderer>';
+        serve('https://www.youtube.com/', { body: doc(body) });
+        await page.goto('https://www.youtube.com/results?search_query=t');
+        await sleep(300);
+        const st = await page.evaluate((ids) => {
+            document.body.insertAdjacentHTML('beforeend', '<a id="dyn" href="/watch?v=zzzzzzzzzzz&amp;pp=Q">new result</a>');
+            document.getElementById('rec').setAttribute('href', '/watch?v=yyyyyyyyyyy&pp=R');   // YouTube reusing an item
+            const host = document.body.appendChild(document.createElement('div'));
+            const sa = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('a'));
+            sa.setAttribute('href', '/watch?v=sssssssssss&pp=S');
+            return new Promise((res) => setTimeout(() => {
+                const shadowBefore = sa.getAttribute('href');
+                sa.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+                res({
+                    hrefs: ids.map((id) => document.getElementById(id).getAttribute('href')),
+                    shadow: [shadowBefore, sa.getAttribute('href')],
+                    copied: document.getElementById('a1').href,                     // what "Copy link address" gives
+                    shortsHidden: getComputedStyle(document.getElementById('vr')).display === 'none',
+                });
+            }, 50));
+        }, cases.map((c) => c[0]));
+        const bad = cases.map((c, i) => [c, st.hrefs[i]]).filter((p) => p[1] !== p[0][2]).map((p) => p[0][0] + '=' + p[1]);
+        const ok = !bad.length && st.shadow[0] === '/watch?v=sssssssssss&pp=S' && st.shadow[1] === '/watch?v=sssssssssss'
+            && st.copied === 'https://www.youtube.com/watch?v=dHp0Qwng0eE' && st.shortsHidden;
+        return { pass: ok, detail: (bad.length ? 'wrong: ' + bad.join(' , ') : 'all ' + cases.length + ' hrefs right')
+            + ' | shadow ' + st.shadow.join(' -> ') + ' | copied ' + st.copied + ' | shortsHidden=' + st.shortsHidden };
+    });
+
+    // 40. The address bar loses them too: on load, and on YouTube's own navigations. A left click
+    //     never uses the href: YouTube's router pushState()s a URL from its own data. The history state
+    //     passes through untouched (YouTube reads it back on Back/Forward). A pushState the hook did not
+    //     see (one saved before the suite ran, here another frame's) is cleaned at yt-navigate-finish.
+    await test('youtube-clean-links-address-bar', 'feature', async ({ page, serve }) => {
+        serve('https://www.youtube.com/', { body: doc('<ytd-app></ytd-app>') });
+        await page.goto('https://www.youtube.com/watch?v=dHp0Qwng0eE&pp=ygUBdA%3D%3D');
+        await sleep(300);
+        const onLoad = page.url();
+        const st = await page.evaluate(() => {
+            const out = {};
+            history.pushState({ endpoint: 'e1' }, '', '/watch?v=abcdefghijk&pp=ygUBdA%3D%3D&t=42s');
+            out.pushed = location.href;
+            history.replaceState({ endpoint: 'e2' }, '', 'https://www.youtube.com/watch?si=S&v=abcdefghijk&feature=shared');
+            out.replaced = location.href; out.state = history.state && history.state.endpoint;
+            const f = document.body.appendChild(document.createElement('iframe'));
+            f.contentWindow.History.prototype.pushState.call(history, { endpoint: 'e3' }, '', '/watch?v=bbbbbbbbbbb&pp=Z');
+            out.unhooked = location.href;
+            document.dispatchEvent(new CustomEvent('yt-navigate-finish'));
+            out.afterFinish = location.href; out.state3 = history.state && history.state.endpoint;
+            return out;
+        });
+        await page.evaluate(() => history.back());
+        await sleep(300);
+        const back = await page.evaluate(() => ({ url: location.href, state: history.state && history.state.endpoint }));
+        const Y = 'https://www.youtube.com/watch?v=';
+        const ok = onLoad === Y + 'dHp0Qwng0eE' && st.pushed === Y + 'abcdefghijk&t=42s' && st.replaced === Y + 'abcdefghijk' && st.state === 'e2'
+            && /pp=Z/.test(st.unhooked) && st.afterFinish === Y + 'bbbbbbbbbbb' && st.state3 === 'e3'
+            && back.url === Y + 'abcdefghijk' && back.state === 'e2';
+        return { pass: ok, detail: 'load=' + onLoad + ' ' + JSON.stringify(st) + ' back=' + JSON.stringify(back) };
+    });
+
+    // 41. Off means off ("Clean YouTube Links" off, or the whole YouTube side off): pp stays in the href
+    //     and in the address bar. Switching it on in the panel cleans both at once, without a reload.
+    await test('youtube-clean-links-off-and-live', 'feature', async ({ page, serve }) => {
+        const W = '/watch?v=abcdefghijk&pp=ygUBdA%3D%3D';
+        const body = '<ytd-app></ytd-app><a id="l" href="' + W.replace(/&/g, '&amp;') + '">v</a>';
+        serve('https://www.youtube.com/', { body: doc(body, { settings: { cleanYouTubeLinks: false } }) });
+        serve('https://m.youtube.com/', { body: doc(body, { settings: { youtubeEnabled: false } }) });
+        const look = () => page.evaluate((w) => {
+            history.pushState({}, '', w);
+            document.dispatchEvent(new CustomEvent('yt-navigate-finish'));
+            document.getElementById('l').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            return { href: document.getElementById('l').getAttribute('href'), url: location.pathname + location.search };
+        }, W);
+        const st = {};
+        await page.goto('https://m.youtube.com/results?search_query=t');
+        await sleep(300);
+        st.youtubeOff = await look();
+        await page.goto('https://www.youtube.com/results?search_query=t');
+        await sleep(300);
+        st.off = await look();
+        await page.keyboard.press('Alt+KeyS');
+        await sleep(200);
+        await page.evaluate(() => { document.getElementById('pyt-clean-yt-links').checked = true; document.getElementById('pyt-settings-close').click(); });
+        await sleep(100);
+        st.on = await page.evaluate(() => ({ href: document.getElementById('l').getAttribute('href'), url: location.pathname + location.search,
+            saved: JSON.parse(localStorage.getItem('__pyt_suite_settings__')).cleanYouTubeLinks }));
+        const ok = st.youtubeOff.href === W && st.youtubeOff.url === W && st.off.href === W && st.off.url === W
+            && st.on.href === '/watch?v=abcdefghijk' && st.on.url === '/watch?v=abcdefghijk' && st.on.saved === true;
         return { pass: ok, detail: JSON.stringify(st) };
     });
 
