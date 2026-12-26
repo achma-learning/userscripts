@@ -15,6 +15,7 @@
 // behaviour that must keep working.
 // Results on all 38: 3.7.0 2/38 (1/29 on checks 1-29), 4.1.0 30/38, 4.2.0 38/38.
 // Checks 39-41 (YouTube link cleaning) are 4.3.0's: 4.2.0 gives 38/41, 4.3.0 41/41.
+// Checks 42-47 (region by country name, link-proof hostnames) are 4.4.0's.
 const { chromium } = require('playwright');
 const fs = require('fs');
 
@@ -681,6 +682,135 @@ let browser;
         const ok = st.youtubeOff.href === W && st.youtubeOff.url === W && st.off.href === W && st.off.url === W
             && st.on.href === '/watch?v=abcdefghijk' && st.on.url === '/watch?v=abcdefghijk' && st.on.saved === true;
         return { pass: ok, detail: JSON.stringify(st) };
+    });
+
+    // ---------- 4.4.0: region override by country name or code ----------
+    const REGION_STUB = '<div id="rso"></div>';
+    const openPanel = async (page) => { await page.keyboard.press('Alt+KeyS'); await page.waitForSelector('#pyt-settings-overlay.active'); };
+    const savedSettings = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('__pyt_suite_settings__') || '{}'));
+
+    // 42. The field takes a name or a code, in any spelling, and in the browser's languages (here French
+    //     and Arabic). Exact names only: "Niger" is not Nigeria. Codes the browser names that are not
+    //     countries (ZZ, EU), and retired ones (DD), are refused.
+    await test('region-name-or-code', 'feature', async ({ ctx, page, serve }) => {
+        await ctx.addInitScript(() => Object.defineProperty(navigator, 'languages', { get: () => ['fr-FR', 'ar'] }));
+        serve('https://www.google.com/', { body: doc(REGION_STUB) });
+        await page.goto('https://www.google.com/');
+        await openPanel(page);
+        const cases = { MA: 'MA', ma: 'MA', Morocco: 'MA', ' morocco ': 'MA', 'Morocco (MA)': 'MA', Maroc: 'MA', 'المغرب': 'MA', UK: 'GB', 'united kingdom': 'GB', USA: 'US',
+            'The Netherlands': 'NL', 'Bosnia & Herzegovina': 'BA', Turkey: 'TR', 'Türkiye': 'TR', Etats: '', 'etats-unis': 'US', Allemagne: 'DE', Niger: 'NE', Nigeria: 'NG',
+            Afghanistan: 'AF', IN: 'IN', ZZ: '', EU: '', DD: '', Morroco: '', '12': '' };
+        const got = await page.evaluate((texts) => texts.map((t) => {
+            const f = document.getElementById('pyt-region'), h = document.getElementById('pyt-region-hint');
+            f.value = t; f.dispatchEvent(new Event('input', { bubbles: true }));
+            const m = /\(([A-Z]{2})\): /.exec(h.textContent);
+            return h.classList.contains('bad') ? '' : m ? m[1] : '?' + h.textContent;
+        }), Object.keys(cases));
+        const bad = Object.keys(cases).filter((k, i) => got[i] !== cases[k]).map((k) => k + '=' + got[Object.keys(cases).indexOf(k)]);
+        const list = await page.evaluate(() => { const o = Array.from(document.querySelectorAll('#pyt-country-list option')).map((x) => x.value); return { n: o.length, uniq: new Set(o).size, ma: o.includes('Morocco (MA)'), linked: document.getElementById('pyt-region').list !== null }; });
+        return { pass: !bad.length && list.n > 200 && list.n === list.uniq && list.ma && list.linked, detail: (bad.length ? 'wrong: ' + bad.join(', ') : 'all ' + got.length + ' spellings right') + ' ' + JSON.stringify(list) };
+    });
+
+    // 43. Typed for real on a results page: the override switches itself on, Save stores the code and
+    //     redoes that search with it. Reopened, the field shows the country. Off again: gl= goes.
+    await test('region-applied-on-save', 'feature', async ({ page, serve }) => {
+        serve('https://www.google.com/', { body: doc(REGION_STUB) });
+        await page.goto('https://www.google.com/search?q=cats&udm=14');
+        await openPanel(page);
+        await page.click('#pyt-region');
+        await page.keyboard.type('morocco');
+        const typed = await page.evaluate(() => ({ on: document.getElementById('pyt-region-on').checked, hint: document.getElementById('pyt-region-hint').textContent }));
+        await page.click('#pyt-settings-close');
+        await sleep(500);
+        const url1 = page.url(), s1 = await savedSettings(page);
+        await openPanel(page);
+        const field = await page.inputValue('#pyt-region');
+        await page.evaluate(() => document.getElementById('pyt-region-on').click());
+        await page.click('#pyt-settings-close');
+        await sleep(500);
+        const url2 = page.url(), s2 = await savedSettings(page);
+        const ok = typed.on && /gl=MA/.test(typed.hint) && url1 === 'https://www.google.com/search?q=cats&udm=14&gl=MA' && s1.region === 'MA' && s1.regionEnabled === true
+            && field === 'Morocco (MA)' && url2 === 'https://www.google.com/search?q=cats&udm=14' && s2.region === 'MA' && s2.regionEnabled === false;
+        return { pass: ok, detail: JSON.stringify(typed) + ' -> ' + url1 + ' field=' + field + ' off -> ' + url2 };
+    });
+
+    // 44. Every search in a tab gets the country (until 4.3.0 only the first did), and a site that keeps
+    //     dropping gl= is not reloaded forever.
+    await test('region-every-search', 'bug', async ({ page, serve, requests }) => {
+        const settings = { regionEnabled: true, region: 'MA', endlessGoogle: false };
+        serve('https://www.google.com/', { body: doc(REGION_STUB, { settings }) });
+        serve((u) => u.startsWith('https://www.google.fr/') && /gl=MA/.test(u), { body: '<script>location.replace("/search?q=x&n=" + Math.random())</script>' });
+        serve('https://www.google.fr/', { body: doc(REGION_STUB, { settings }) });
+        const urls = [];
+        for (const q of ['one', 'two', 'three&sa=X&ved=1']) { await page.goto('https://www.google.com/search?q=' + q); await sleep(400); urls.push(new URL(page.url()).search); }
+        await page.goto('https://www.google.fr/search?q=x');
+        await sleep(2000);
+        const loops = requests.filter((u) => u.startsWith('https://www.google.fr/') && /gl=MA/.test(u)).length;
+        const ok = JSON.stringify(urls) === JSON.stringify(['?q=one&gl=MA', '?q=two&gl=MA', '?q=three&gl=MA']) && loops <= 3;
+        return { pass: ok, detail: urls.join(' , ') + ' | reloads when gl is dropped: ' + loops };
+    });
+
+    // 45. A name nobody knows: the panel says so and stays open, the country saved before stays, the
+    //     other settings are saved. Clearing the field switches the override off and closes.
+    await test('region-unknown-name', 'feature', async ({ page, serve }) => {
+        serve('https://www.google.com/', { body: doc(REGION_STUB) });
+        await page.goto('https://www.google.com/');
+        await page.evaluate(() => localStorage.setItem('__pyt_suite_settings__', JSON.stringify({ settingsVersion: 3, region: 'FR', regionEnabled: true })));
+        await page.reload();
+        await openPanel(page);
+        await page.fill('#pyt-region', 'Morroco');
+        await page.evaluate(() => { document.getElementById('pyt-endless').checked = false; });
+        await page.click('#pyt-settings-close');
+        const a = await page.evaluate(() => ({ open: !!document.querySelector('#pyt-settings-overlay.active'), hint: document.getElementById('pyt-region-hint').textContent, focus: document.activeElement.id }));
+        const s1 = await savedSettings(page);
+        await page.fill('#pyt-region', '');
+        await page.click('#pyt-settings-close');
+        const closed = await page.evaluate(() => !document.querySelector('#pyt-settings-overlay.active'));
+        const s2 = await savedSettings(page);
+        const ok = a.open && /Morroco/.test(a.hint) && a.focus === 'pyt-region' && s1.region === 'FR' && s1.endlessGoogle === false && closed && s2.region === '' && s2.regionEnabled === false;
+        return { pass: ok, detail: JSON.stringify(a) + ' kept=' + s1.region + ' cleared=' + JSON.stringify(s2.region) + ' closed=' + closed };
+    });
+
+    // 46. YouTube: the search-only home goes straight to results for that country (one load, not two).
+    //     Saving a new country redoes a search, but never restarts the video you are watching.
+    await test('region-youtube', 'feature', async ({ page, serve, requests }) => {
+        serve('https://www.youtube.com/', { body: doc('<ytd-app></ytd-app>') });
+        await page.goto('https://www.youtube.com/robots');
+        await page.evaluate(() => localStorage.setItem('__pyt_suite_settings__', JSON.stringify({ settingsVersion: 3, region: 'MA', regionEnabled: true })));
+        await page.goto('https://www.youtube.com/?gl=MA');
+        await page.fill('.pyt-home-search-input', 'cats');
+        await page.click('.pyt-home-search-btn');
+        await sleep(500);
+        const results = requests.filter((u) => u.includes('/results'));
+        const change = async (name) => { await openPanel(page); await page.fill('#pyt-region', name); await page.click('#pyt-settings-close'); await sleep(500); return page.url(); };
+        const search = await change('France');
+        await page.goto('https://www.youtube.com/watch?v=abcdefghijk&gl=FR');
+        const before = requests.length;
+        const watch = await change('Germany');
+        const saved = (await savedSettings(page)).region;
+        const Y = 'https://www.youtube.com';
+        const ok = results.length === 1 && results[0] === Y + '/results?search_query=cats&gl=MA' && search === Y + '/results?search_query=cats&gl=FR'
+            && watch === Y + '/watch?v=abcdefghijk&gl=FR' && !requests.slice(before).some((u) => u.includes('/watch')) && saved === 'DE';
+        return { pass: ok, detail: results.join(' , ') + ' | ' + search + ' | ' + watch + ' saved=' + saved };
+    });
+
+    // 47. Pasted through a chat or Markdown page, bare web addresses in the file become Markdown links
+    //     (that is how 3.7.0 broke, and how 4.3.0 came back). The script must still work after that.
+    await test('survives-linkified-paste', 'bug', async ({ page, serve }) => {
+        const mangled = SRC.replace(/(^|[\s'"])(www\.[a-z-]+\.[a-z.]+[a-z])/gm, (_, p, h) => p + '[' + h + '](https://' + h + ')');
+        const us = '<script>' + mangled.replace(/<\/script/gi, '<\\/script') + '</script>';
+        serve('https://www.youtube.com/', { body: doc('<a id="l" href="https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.net%2F">r</a>', { inject: false, head: us }) });
+        serve('https://www.google.co.uk/', { body: doc('<a id="l" href="https://www.google.com/url?q=https://example.com/page&sa=U">r</a>', { inject: false, head: us }) });
+        await page.goto('https://www.youtube.com/');
+        await sleep(300);
+        const home = await page.evaluate(() => !!document.getElementById('pyt-home-search'));
+        await page.dispatchEvent('#l', 'mousedown');
+        const yt = await page.getAttribute('#l', 'href');
+        await page.goto('https://www.google.co.uk/search?q=t');
+        await page.dispatchEvent('#l', 'mousedown');
+        const g = await page.getAttribute('#l', 'href');
+        const n = mangled.split('](https://').length - SRC.split('](https://').length;
+        return { pass: n > 0 && home && yt === 'https://example.net/' && g === 'https://example.com/page', detail: n + ' links injected, search home=' + home + ' yt=' + yt + ' google=' + g };
     });
 
     await browser.close();

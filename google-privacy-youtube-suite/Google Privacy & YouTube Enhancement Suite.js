@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Google Privacy & YouTube Enhancement Suite
 // @namespace    privacy-yt-suite
-// @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube (can be switched off): search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, clean video links (no &pp=), autoplay off, optional old UI, focus mode, grid, region setter
-// @version      4.3.0
+// @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube (can be switched off): search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, clean video links (no &pp=), autoplay off, optional old UI, focus mode, grid, region setter (country name or code)
+// @version      4.4.0
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=YouTube.com
 // @license      MIT
 // @run-at       document-start
@@ -215,7 +215,7 @@
 // ==/UserScript==
 
 /*
- * Google Privacy & YouTube Enhancement Suite v4.3.0
+ * Google Privacy & YouTube Enhancement Suite v4.4.0
  *
  *  MODULE 1  Google Anti-Track (+ outbound tracking-param stripping)
  *  MODULE 2  YouTube Old Style UI (opt-in)   MODULE 8  Productivity (speed/theater/fullscreen)
@@ -228,6 +228,18 @@
  *  MODULE 15 YouTube link cleaner (&pp=, &si=, &feature= off links and the address bar)
  *  FEATURE   Search-only home, grid, hover-preview blocker + pause, autoplay-next off,
  *            search-shelf cleanup, reduce animations, settings panel (Alt+S / Ctrl+?)
+ *
+ * v4.4.0
+ *  NEW
+ *  - Region override takes a country NAME or its 2-letter code: "Morocco", "Maroc" or "MA" all give
+ *    gl=MA. The field suggests countries as you type, and the line under it shows the code it found.
+ *    Naming a country switches the override on; Save applies it to the open search right away.
+ *  FIXED
+ *  - The region reached only the FIRST search in each tab: the reload-loop guard remembered the path
+ *    ("/search"), which is the same for every search. It now remembers the exact URL.
+ *  - Hostname checks are regexes, not 'www....' strings. A chat or Markdown page that turns bare web
+ *    addresses into links rewrote those strings (3.7.0, and again with 4.3.0), which silently turned
+ *    off the search-only home, the old layout and part of the link cleaning. Regexes survive it.
  *
  * v4.3.0
  *  NEW
@@ -350,13 +362,14 @@ const ENV = Object.freeze({
     hostname: location.hostname,
     isYouTube: /(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$/.test(location.hostname),
     isGoogleDomain: /\.google\.[a-z.]+$/.test(location.hostname) || location.hostname === 'news.google.com',
-    isYouTubeDesktop: location.hostname === 'www.youtube.com',
+    // A regex on purpose, here and below: chats and Markdown pages turn a bare 'www....' string into a link.
+    isYouTubeDesktop: /^www\.youtube\.com$/.test(location.hostname),
     isYouTubeMobile: location.hostname === 'm.youtube.com',
     isYouTubeMusic: location.hostname === 'music.youtube.com',
     isGoogleSearch: /^(www\.)?google\.[a-z.]+$/.test(location.hostname),
     isGoogleNews: location.hostname === 'news.google.com',
 });
-const SUITE_VERSION = '4.3.0';
+const SUITE_VERSION = '4.4.0';
 
 // ============================================================
 // SHARED: Frame guard
@@ -501,6 +514,74 @@ function buildBlocklist(text, usePreset) {
 
 
 // ============================================================
+// SHARED: Countries (region field in the settings + Module 7)
+// ============================================================
+// The countries YouTube accepts in gl=  (list: searchapi.io/docs/parameters/youtube/gl). Google Search
+// takes any country, so the browser's own names (Intl.DisplayNames) fill in the rest, and add the names
+// in the user's languages: "Maroc" works in a French browser. Nothing is looked up online.
+const YT_COUNTRIES =
+    'DZ Algeria|AR Argentina|AU Australia|AT Austria|AZ Azerbaijan|BH Bahrain|BD Bangladesh|BY Belarus|' +
+    'BE Belgium|BO Bolivia|BA Bosnia and Herzegovina|BR Brazil|BG Bulgaria|KH Cambodia|CA Canada|CL Chile|' +
+    'CO Colombia|CR Costa Rica|HR Croatia|CY Cyprus|CZ Czechia|DK Denmark|DO Dominican Republic|EC Ecuador|' +
+    'EG Egypt|SV El Salvador|EE Estonia|FI Finland|FR France|GE Georgia|DE Germany|GH Ghana|GR Greece|' +
+    'GT Guatemala|HN Honduras|HK Hong Kong|HU Hungary|IS Iceland|IN India|ID Indonesia|IQ Iraq|IE Ireland|' +
+    'IL Israel|IT Italy|JM Jamaica|JP Japan|JO Jordan|KZ Kazakhstan|KE Kenya|KW Kuwait|LA Laos|LV Latvia|' +
+    'LB Lebanon|LY Libya|LI Liechtenstein|LT Lithuania|LU Luxembourg|MY Malaysia|MT Malta|MX Mexico|' +
+    'ME Montenegro|MA Morocco|NP Nepal|NL Netherlands|NZ New Zealand|NI Nicaragua|NG Nigeria|' +
+    'MK North Macedonia|NO Norway|OM Oman|PK Pakistan|PA Panama|PG Papua New Guinea|PY Paraguay|PE Peru|' +
+    'PH Philippines|PL Poland|PT Portugal|PR Puerto Rico|QA Qatar|RO Romania|RU Russia|SA Saudi Arabia|' +
+    'SN Senegal|RS Serbia|SG Singapore|SK Slovakia|SI Slovenia|ZA South Africa|KR South Korea|ES Spain|' +
+    'LK Sri Lanka|SE Sweden|CH Switzerland|TW Taiwan|TZ Tanzania|TH Thailand|TN Tunisia|TR Turkey|UG Uganda|' +
+    'UA Ukraine|AE United Arab Emirates|GB United Kingdom|US United States|UY Uruguay|VE Venezuela|' +
+    'VN Vietnam|YE Yemen|ZW Zimbabwe';
+const COUNTRY_ALIASES = 'US USA|US America|US United States of America|GB UK|GB Great Britain|GB Britain|GB England|AE UAE|SA KSA|KR Korea|NL Holland|CZ Czech Republic';
+const NOT_A_COUNTRY = /^(EU|EZ|UN|QO|XA|XB|ZZ)$/;     // codes the browser also names: European Union, "Unknown Region"...
+
+// Spelling that does not matter: case, accents, spaces, punctuation, "&" or "and", a leading "the".
+function _countryKey(name) {
+    return String(name).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+        .replace(/&/g, 'and').replace(/^\s*the\s+/, '').replace(/[^\p{L}\p{N}]/gu, '');
+}
+let _countryIndex = null;
+function countryIndex() {                             // built on first use: most pages never open the panel
+    if (_countryIndex) return _countryIndex;
+    const names = new Map(), codes = new Map();       // code -> name shown, name key -> code (first one wins)
+    function add(code, name) {
+        const key = _countryKey(name);
+        if (key && !codes.has(key)) codes.set(key, code);
+        if (!names.has(code)) names.set(code, name);
+    }
+    function addList(list) { list.split('|').forEach(function (e) { add(e.slice(0, 2), e.slice(3)); }); }
+    addList(YT_COUNTRIES);
+    const onYouTube = new Set(names.keys());
+    addList(COUNTRY_ALIASES);
+    const AZ = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    ['en'].concat(navigator.languages || []).forEach(function (lang) {
+        try {
+            const dn = new Intl.DisplayNames([lang], { type: 'region', fallback: 'none' });
+            for (const a of AZ) for (const b of AZ) {
+                const code = a + b, name = NOT_A_COUNTRY.test(code) ? '' : dn.of(code);
+                // Retired codes are named too (DD = Germany): keep only a country's current code.
+                if (name && new Intl.Locale('und-' + code).region === code) add(code, name);
+            }
+        } catch (e) {}
+    });
+    return (_countryIndex = { names: names, codes: codes, onYouTube: onYouTube });
+}
+// "Morocco", "maroc", "MA" or a picked suggestion "Morocco (MA)" -> "MA". '' when it is no country.
+function resolveCountry(text) {
+    const t = String(text || '').trim(), idx = countryIndex();
+    const m = /^([a-z]{2})$/i.exec(t) || /\(([a-z]{2})\)$/i.exec(t);
+    if (m && idx.names.has(m[1].toUpperCase())) return m[1].toUpperCase();
+    return idx.codes.get(_countryKey(t)) || '';
+}
+function countryLabel(code) {
+    const name = countryIndex().names.get(code);
+    return name ? name + ' (' + code + ')' : '';
+}
+
+
+// ============================================================
 // SHARED: Google redirect / tracking-link decoder (Module 1 + Module 12)
 // NOTE: stringified into the page context by setupAggresiveUglyLinkPreventer(), so it must stay
 // self-contained: no outside variables, plain ES2017.
@@ -508,7 +589,7 @@ function buildBlocklist(text, usePreset) {
 function getRealLinkFromGoogleUrl(a) {
     if (a.protocol !== 'https:' && a.protocol !== 'http:') return;
     var url, hn = a.hostname, pn = a.pathname;
-    var googleHost = hn === location.hostname || hn === 'www.google.com';
+    var googleHost = hn === location.hostname || /^www\.google\.com$/.test(hn);
     if (googleHost && (pn === '/url' || pn === '/local_url' || pn === '/searchurl/rr.html' || pn === '/linkredirect')) {
         url = /[?&](?:q|url|dest)=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]);
         url = /[?&](?:q|url)=((?:%2[Ff]|\/)[^&]+)/.exec(a.search); if (url) return a.origin + decodeURIComponent(url[1]);
@@ -536,7 +617,7 @@ function getRealLinkFromGoogleUrl(a) {
             } catch (e) {}
         }
     }
-    if ((hn === 'www.youtube.com' || hn === 'youtube.com' || hn === 'm.youtube.com') && pn === '/redirect') { url = /[?&]q=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
+    if (/^((www|m)\.)?youtube\.com$/.test(hn) && pn === '/redirect') { url = /[?&]q=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
     if (googleHost && pn === '/imgres') { url = /[?&]imgrefurl=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); url = /[?&]imgurl=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
     if (googleHost && pn.startsWith('/amp/s/')) { var ampUrl = pn.substring('/amp/s/'.length); if (ampUrl) return 'https://' + ampUrl + a.search + a.hash; }
     if (hn === 'scholar.google.com' && pn === '/scholar_url') { url = /[?&]url=((?:https?|ftp)[%:][^&]+)/.exec(a.search); if (url) return decodeURIComponent(url[1]); }
@@ -549,7 +630,7 @@ function getRealLinkFromGoogleUrl(a) {
                 var t = new URL(v);
                 if (t.protocol !== 'https:' && t.protocol !== 'http:') return false;
                 // A Google target is suspicious: /goto again, the homepage or a search page is not the result.
-                if (t.hostname === location.hostname || t.hostname === 'www.google.com') return t.pathname !== '/goto' && t.pathname !== '/' && t.pathname !== '/search';
+                if (t.hostname === location.hostname || /^www\.google\.com$/.test(t.hostname)) return t.pathname !== '/goto' && t.pathname !== '/' && t.pathname !== '/search';
                 return true;
             } catch (e) { return false; }
         }
@@ -657,7 +738,9 @@ _globalStyleEl.textContent = `
 .pyt-toggle input:checked + .slider { background: #ff4444; }
 .pyt-toggle input:checked + .slider::before { transform: translateX(18px); background: #fff; }
 .pyt-select { background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; padding: 4px 8px; font-size: 13px; outline: none; }
-.pyt-input { background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; padding: 4px 8px; font-size: 13px; width: 60px; text-align: center; outline: none; text-transform: uppercase; }
+.pyt-input { background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; padding: 4px 8px; font-size: 13px; width: 150px; box-sizing: border-box; outline: none; }
+.pyt-region-hint { font-size: 11px; color: #8ab4f8; margin-top: 4px; }
+.pyt-region-hint.bad { color: #ff8a80; }
 #pyt-settings-close { display: block; margin: 18px auto 0; padding: 8px 28px; background: #ff4444; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
 #pyt-settings-close:hover { background: #cc3333; }
 .pyt-shortcut-hint { text-align: center; font-size: 11px; color: #666; margin-top: 12px; }
@@ -792,11 +875,16 @@ function createSettingsPanel() {
     // Region & Search
     panel.appendChild(sectionTitle('Region & Search'));
     const regionControl = _el('div', { style: 'display:flex;gap:8px;align-items:center' });
-    const regionInput = _el('input', { className: 'pyt-input', id: 'pyt-region', maxlength: '2', placeholder: 'US' });
-    regionInput.value = SUITE_SETTINGS.region;
+    const regionInput = _el('input', { className: 'pyt-input', id: 'pyt-region', list: 'pyt-country-list', placeholder: 'Morocco or MA', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Country name or 2-letter code' });
+    regionInput.value = countryLabel(resolveCountry(SUITE_SETTINGS.region));
     regionControl.appendChild(regionInput);
-    regionControl.appendChild(toggle('pyt-region-on', SUITE_SETTINGS.regionEnabled));
-    panel.appendChild(settingRow('Region Override', 'Force YouTube/Google region (2-letter code, e.g. US, GB, DE)', regionControl));
+    regionControl.appendChild(_el('datalist', { id: 'pyt-country-list' }, Array.from(countryIndex().names.keys()).map(countryLabel)
+        .sort(function (a, b) { return a.localeCompare(b); }).map(function (l) { return _el('option', { value: l }); })));
+    const regionToggle = toggle('pyt-region-on', SUITE_SETTINGS.regionEnabled);
+    regionControl.appendChild(regionToggle);
+    const regionRow = settingRow('Region Override', 'Search Google and YouTube as if from this country: type its name or its 2-letter code (on a video page: reload to apply)', regionControl);
+    regionRow.firstChild.appendChild(_el('div', { className: 'pyt-region-hint', id: 'pyt-region-hint' }));
+    panel.appendChild(regionRow);
     panel.appendChild(settingRow('Endless Google Scroll', 'Auto-load next pages on Google Search (reload to apply)',
         toggle('pyt-endless', SUITE_SETTINGS.endlessGoogle)));
 
@@ -897,6 +985,16 @@ function createSettingsPanel() {
 
     _settingsOverlay.addEventListener('click', function (e) { if (e.target === _settingsOverlay) saveAndCloseSettings(); });
     closeBtn.addEventListener('click', saveAndCloseSettings);
+    // Naming a country is asking for it: switch the override on (and off when the field is emptied).
+    regionInput.addEventListener('input', function () {
+        const on = regionToggle.querySelector('input');
+        if (resolveCountry(regionInput.value)) on.checked = true;
+        else if (!regionInput.value.trim()) on.checked = false;
+        _updateRegionHint();
+    });
+    regionInput.addEventListener('focus', function () { regionInput.select(); });   // else the list only offers the country already there
+    regionToggle.addEventListener('change', _updateRegionHint);
+    _updateRegionHint();
     blockedTextarea.addEventListener('input', _updateBlockedCount);
     const presetSocialToggle = panel.querySelector('#pyt-preset-social');
     if (presetSocialToggle) presetSocialToggle.addEventListener('change', _updateBlockedCount);
@@ -905,7 +1003,10 @@ function createSettingsPanel() {
 
 function saveAndCloseSettings() {
     const $ = function (id) { return document.getElementById(id); };
-    SUITE_SETTINGS.region = ($('pyt-region').value || '').toUpperCase().trim();
+    const regionBefore = activeRegion();
+    const country = $('pyt-region').value.trim(), countryCode = resolveCountry(country);
+    const countryUnknown = !!country && !countryCode;
+    if (!countryUnknown) SUITE_SETTINGS.region = countryCode;      // a name nobody knows keeps the saved country
     SUITE_SETTINGS.regionEnabled = $('pyt-region-on').checked;
     SUITE_SETTINGS.endlessGoogle = $('pyt-endless').checked;
     SUITE_SETTINGS.blockedSites = ($('pyt-blocked-sites').value || '').trim();
@@ -939,13 +1040,28 @@ function saveAndCloseSettings() {
     // Modules live inside this IIFE; they listen for this event to re-apply settings.
     document.dispatchEvent(new CustomEvent('pyt-settings-changed'));
 
+    // Everything else is saved, but don't close on a country that was not understood: say so.
+    if (countryUnknown) { _updateRegionHint(); $('pyt-region').focus(); return; }
     if (_settingsOverlay) _settingsOverlay.classList.remove('active');
+    applyRegionNow(regionBefore);
 }
 
 function toggleSettingsPanel() {
     if (!_settingsOverlay) createSettingsPanel();
     _settingsOverlay.classList.toggle('active');
     if (_settingsOverlay.classList.contains('active')) _updateBlockedCount();
+}
+
+// The line under the region field: which code the text stands for.
+function _updateRegionHint() {
+    const el = document.getElementById('pyt-region-hint');
+    if (!el) return;
+    const text = document.getElementById('pyt-region').value.trim(), code = resolveCountry(text);
+    el.classList.toggle('bad', !!text && !code);
+    if (!text) el.textContent = '';
+    else if (!code) el.textContent = 'No country called "' + text + '". Pick one from the list, or clear the field.';
+    else el.textContent = countryLabel(code) + ': ' + (document.getElementById('pyt-region-on').checked ? 'gl=' + code + ' is added to your searches' : 'switched off')
+        + (countryIndex().onYouTube.has(code) ? '' : ' (Google only: not a YouTube country)');
 }
 
 function _updateBlockedCount() {
@@ -1034,20 +1150,42 @@ if (!IN_FRAME) document.addEventListener('keydown', handleGlobalKeys, true);
 // ============================================================
 // MODULE 7: REGION SETTER
 // ============================================================
+// The country in force, as a 2-letter code ('' = none or switched off).
+function activeRegion() {
+    const r = SUITE_SETTINGS.regionEnabled ? String(SUITE_SETTINGS.region || '').toUpperCase() : '';
+    return /^[A-Z]{2}$/.test(r) ? r : '';
+}
+// This page's address with gl= set to that country, or null if it is already right (or the page
+// takes no region). `before` = the country in force until now: its gl= goes when the override does.
+function regionUrl(before) {
+    if (IN_FRAME) return null;           // an embedded player reloaded with &gl= gains nothing
+    if (!YT_ON && !(ENV.isGoogleSearch && location.pathname.startsWith('/search'))) return null;
+    const url = new URL(location.href), region = activeRegion();
+    const current = (url.searchParams.get('gl') || '').toUpperCase();
+    if (region) { if (current === region) return null; url.searchParams.set('gl', region); }
+    else { if (!before || current !== before) return null; url.searchParams.delete('gl'); }
+    return url.href;
+}
+// Called on Save: redo the open search with the new country. Not on a video, which would start over.
+function applyRegionNow(before) {
+    if (activeRegion() === before || (ENV.isYouTube && location.pathname === '/watch')) return;
+    const target = regionUrl(before);
+    if (target) location.replace(target);
+}
 _safeRun('Module7:RegionSetter', function () {
-    if (IN_FRAME) return;               // an embedded player reloaded with &gl= gains nothing
-    if (!SUITE_SETTINGS.regionEnabled || !SUITE_SETTINGS.region) return;
-    const region = SUITE_SETTINGS.region.toUpperCase();
-    if (!/^[A-Z]{2}$/.test(region)) return;
-    if (!ENV.isGoogleSearch && !YT_ON) return;
-    const url = new URL(location.href);
-    if (url.searchParams.get('gl') === region) return;
-    if (ENV.isGoogleSearch && !location.pathname.startsWith('/search')) return;
-    url.searchParams.set('gl', region);
-    const redirectKey = '__pyt_region_set_' + region;
-    if (sessionStorage.getItem(redirectKey) === location.pathname) return;
-    sessionStorage.setItem(redirectKey, location.pathname);
-    location.replace(url.toString());
+    const target = regionUrl('');
+    if (!target) return;
+    // Loop guard, in case the site drops gl= again: never reload the same address twice within 10 s,
+    // nor any address more than 3 times. (Until 4.3.0 it remembered only the path, "/search", so the
+    // second search in a tab never got its country.)
+    const KEY = '__pyt_region_reloads', now = Date.now();
+    let recent = [];
+    try { recent = JSON.parse(sessionStorage.getItem(KEY)) || []; } catch (e) {}
+    recent = recent.filter(function (r) { return now - r[1] < 10000; });
+    if (recent.length >= 3 || recent.some(function (r) { return r[0] === location.href; })) return;
+    recent.push([location.href, now]);
+    sessionStorage.setItem(KEY, JSON.stringify(recent));
+    location.replace(target);
 });
 
 
@@ -1163,7 +1301,7 @@ _safeRun('Module12:SearchBlocklist', function () {
             if (a.pathname === '/goto') { if (_gotoCache.size > 500) _gotoCache.clear(); _gotoCache.set(raw, out); }   // the W_jd scan is the costly part
             return out;
         }
-        const own = a.hostname === location.hostname || a.hostname === 'www.google.com';
+        const own = a.hostname === location.hostname || /^www\.google\.com$/.test(a.hostname);
         if (own && /^\/(search|webhp|goto|url)$/.test(a.pathname)) return null;
         return a.href;
     }
@@ -1329,7 +1467,7 @@ function handlePointerPress(e) {
 }
 
 function isGoogleGotoLink(a) {
-    if (a.hostname !== location.hostname && a.hostname !== 'www.google.com') return false;
+    if (a.hostname !== location.hostname && !/^www\.google\.com$/.test(a.hostname)) return false;
     return a.pathname === '/goto' || (a.pathname === '/url' && /[?&]url=CAES/.test(a.search));
 }
 
@@ -1858,7 +1996,8 @@ function buildHomeSearch() {
     const btn = document.createElement('button'); btn.className = 'pyt-home-search-btn'; btn.type = 'button'; btn.textContent = 'Search';
     function go() {
         const q = input.value.trim();
-        if (q) location.href = '/results?search_query=' + encodeURIComponent(q);
+        const gl = activeRegion();                   // here already: Module 7 would load the results twice
+        if (q) location.href = '/results?search_query=' + encodeURIComponent(q) + (gl ? '&gl=' + gl : '');
     }
     input.addEventListener('keydown', function (e) {
         e.stopPropagation();                         // keep YouTube hotkeys from eating keystrokes
