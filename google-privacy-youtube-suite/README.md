@@ -152,14 +152,14 @@ These are the 3.7.0 bugs that most users would have hit. The full list is in the
 
 Built on work from the userscript community:
 
-- *Don't Track Me Google* (Rob--W, including its 4.30 `/goto` resolution);
-- *YouTube Non-Rounded Design*;
-- *Endless Google*, and *Pagetual* (hoothin) for how 4.2.0 pages through Google;
-- *YouTube and Google region setter*;
-- *Simple Sponsor Skipper*;
-- *youtube-classic* (adamlui);
-- *YouTube Disable Autoplaying* (lumynou5);
-- *YouTube NonStop*;
-- *AdsBypasser*.
+- [*Don't Track Me Google*](https://github.com/Rob--W/dont-track-me-google) (Rob--W, including its 4.30 `/goto` resolution);
+- [*YouTube Non-Rounded Design*](https://greasyfork.org/scripts/453802-youtube-revert-ui-changes-before-late-2022-non-rounded-design);
+- [*Endless Google*](https://openuserjs.org/scripts/tumpio/Endless_Google), and [*Pagetual*](https://github.com/hoothin/UserScripts/tree/master/Pagetual) (hoothin) for how 4.2.0 pages through Google;
+- [*YouTube and Google region setter*](https://openuserjs.org/scripts/emmaexe/YouTube_and_Google_region_setter);
+- [*Simple Sponsor Skipper*](https://greasyfork.org/scripts/453320-simple-sponsor-skipper);
+- [*youtube-classic*](https://codeberg.org/adamlui/youtube-classic) (adamlui);
+- [*YouTube Disable Autoplaying*](https://gist.github.com/lumynou5/b036f405a0888bf9c3b9a3f560e36f3d) (lumynou5);
+- [*YouTube NonStop*](https://github.com/lawfx/YoutubeNonStop);
+- [*AdsBypasser*](https://adsbypasser.github.io/).
 
 See [`CONTEXT.md`](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/CONTEXT.md) for the architecture and the fragile parts.

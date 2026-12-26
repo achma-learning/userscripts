@@ -1,5 +1,5 @@
 # achma-learning/userscripts — AI Context File
-_Last synced: 2026-12-26 @ e4b357e (suite 4.4.1, Greasy Fork sync)_
+_Last synced: 2026-12-26 @ 861c40c (suite 4.4.1, credits linked)_
 
 ## 1. What This Is (Plain English)
 
@@ -114,7 +114,6 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
 - **`auth.ps1` writes only with `Write-Host`**, never `Write-Error`, so red text never covers the password prompt (that was an earlier fix).
 
 ### Docs that disagree with the code (the code wins)
-- `index.html:738-743` labels Greasy Fork 568928 as "Don't Track Me Google". It is the Privacy Suite.
 - `windows-safe-mode/README.md` intro says left-click toggles "Safe ↔ Normal". Its own tray table says it cycles through three modes.
 
 ## 7. Current State
@@ -132,10 +131,9 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
   - **google-custom 4.3.2** gets the suite's YouTube dialog fixes.
 - **Next up:**
   1. Check the suite's endless scroll, YouTube switches, link cleaner and region override on the live sites (the harness uses stubs).
-  2. Fix the `index.html` label for 568928.
-  3. Decide which features of the unadopted suite 4.0.0 to port onto 4.4.1 (suite CONTEXT.md §1).
-  4. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6). The suite's Module 15 (YouTube link cleaner) is not in `google-custom.js` either.
-  5. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube.
+  2. Decide which features of the unadopted suite 4.0.0 to port onto 4.4.1 (suite CONTEXT.md §1).
+  3. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6). The suite's Module 15 (YouTube link cleaner) is not in `google-custom.js` either.
+  4. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube.
 
 ### Known open bugs (not fixed yet, smallest first)
 - `claude-automation`:
@@ -146,6 +144,7 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
   - A schedule missed by more than 10 s (browser closed) is silently dropped, not sent late.
   - `waitForResponse()` treats "send button enabled" as "Claude finished". The button stays disabled while the input is empty, so each step may wait the full 5-minute timeout. Better: watch for the Stop button or `[data-is-streaming]`.
 - `index.html`:
+  - The *YouTube Classic* entry installs from `github.com/adamlui`, an account GitHub search no longer finds (2026-12-26). Issue #22 gives its new home, `codeberg.org/adamlui/youtube-classic`. Look up the install address there in a browser. The root `README.md` has the same old link.
   - The generated installer uses `@match *://*/*`, so its "Install N scripts" button appears on **every website** until it is removed.
   - The code preview's highlighter wraps `"…"` inside its own `class="…"` attributes, which garbles URLs in the preview (the downloaded file is fine).
   - `JSON.parse(localStorage…)` has no `try`.
