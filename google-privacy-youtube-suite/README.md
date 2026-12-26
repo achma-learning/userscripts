@@ -16,10 +16,12 @@ On Google it removes click tracking, including the new encrypted `/goto` result 
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
-2. Open [`Google Privacy & YouTube Enhancement Suite.js`](./Google%20Privacy%20%26%20YouTube%20Enhancement%20Suite.js), click **Raw**, and your userscript manager offers to install it. Install from **Raw**, not from a copy pasted in a chat or a Markdown page: those can turn web addresses inside the code into links and break it.
+2. Open the script on [Greasy Fork](https://greasyfork.org/en/scripts/568928) and click **Install**. It then updates by itself.
 3. Press **`Alt+S`** on Google or YouTube to open the settings. On Google Search there is also a ⚙ button in the bottom-right corner.
 
-> The `@updateURL` points at Greasy Fork. A copy installed from this repo will later "update" itself to whatever version is published there.
+> Greasy Fork takes the script from this repo's `main` branch, so both have the same version.
+>
+> **To try a version before its release,** open [`Google Privacy & YouTube Enhancement Suite.js`](./Google%20Privacy%20%26%20YouTube%20Enhancement%20Suite.js) on its branch, click **Raw**, and copy everything into your userscript manager's editor. Copy from **Raw**, not from a chat or a Markdown page: those can turn web addresses inside the code into links and break it. Such a copy updates itself from Greasy Fork once a higher version is published there.
 
 ---
 
