@@ -2,7 +2,7 @@
 // @name         Google Privacy & YouTube Enhancement Suite
 // @namespace    privacy-yt-suite
 // @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube (can be switched off): search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, clean video links (no &pp=), autoplay off, optional old UI, focus mode, grid, region setter (country name or code)
-// @version      4.4.0
+// @version      4.4.1
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=YouTube.com
 // @license      MIT
 // @run-at       document-start
@@ -215,7 +215,7 @@
 // ==/UserScript==
 
 /*
- * Google Privacy & YouTube Enhancement Suite v4.4.0
+ * Google Privacy & YouTube Enhancement Suite v4.4.1
  *
  *  MODULE 1  Google Anti-Track (+ outbound tracking-param stripping)
  *  MODULE 2  YouTube Old Style UI (opt-in)   MODULE 8  Productivity (speed/theater/fullscreen)
@@ -228,6 +228,10 @@
  *  MODULE 15 YouTube link cleaner (&pp=, &si=, &feature= off links and the address bar)
  *  FEATURE   Search-only home, grid, hover-preview blocker + pause, autoplay-next off,
  *            search-shelf cleanup, reduce animations, settings panel (Alt+S / Ctrl+?)
+ *
+ * v4.4.1
+ *  NEW
+ *  - Settings panel: a second "Save & Close" button at the top, on the title line.
  *
  * v4.4.0
  *  NEW
@@ -369,7 +373,7 @@ const ENV = Object.freeze({
     isGoogleSearch: /^(www\.)?google\.[a-z.]+$/.test(location.hostname),
     isGoogleNews: location.hostname === 'news.google.com',
 });
-const SUITE_VERSION = '4.4.0';
+const SUITE_VERSION = '4.4.1';
 
 // ============================================================
 // SHARED: Frame guard
@@ -726,7 +730,8 @@ _globalStyleEl.textContent = `
 #pyt-settings-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 2147483647; display: none; justify-content: center; align-items: center; font-family: 'Roboto', Arial, sans-serif; }
 #pyt-settings-overlay.active { display: flex; }
 #pyt-settings-panel { background: #212121; color: #eee; border-radius: 12px; padding: 28px 32px; min-width: 400px; max-width: 480px; max-height: 85vh; overflow-y: auto; box-shadow: 0 8px 32px rgba(0,0,0,0.5); }
-#pyt-settings-panel h2 { margin: 0 0 20px 0; font-size: 18px; color: #ff4444; font-weight: 500; }
+.pyt-settings-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+#pyt-settings-panel h2 { margin: 0; font-size: 18px; color: #ff4444; font-weight: 500; }
 .pyt-setting-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #333; }
 .pyt-setting-row:last-child { border-bottom: none; }
 .pyt-setting-label { font-size: 14px; }
@@ -741,8 +746,10 @@ _globalStyleEl.textContent = `
 .pyt-input { background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; padding: 4px 8px; font-size: 13px; width: 150px; box-sizing: border-box; outline: none; }
 .pyt-region-hint { font-size: 11px; color: #8ab4f8; margin-top: 4px; }
 .pyt-region-hint.bad { color: #ff8a80; }
-#pyt-settings-close { display: block; margin: 18px auto 0; padding: 8px 28px; background: #ff4444; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
-#pyt-settings-close:hover { background: #cc3333; }
+.pyt-save-btn { padding: 8px 28px; background: #ff4444; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; white-space: nowrap; }
+.pyt-save-btn:hover { background: #cc3333; }
+#pyt-settings-close { display: block; margin: 18px auto 0; }
+#pyt-settings-close-top { flex-shrink: 0; padding: 6px 14px; font-size: 13px; }
 .pyt-shortcut-hint { text-align: center; font-size: 11px; color: #666; margin-top: 12px; }
 .pyt-section-title { font-size: 13px; color: #ff4444; text-transform: uppercase; letter-spacing: 1px; margin: 16px 0 6px 0; padding-top: 8px; border-top: 1px solid #444; }
 .pyt-blocklist-textarea { width: 100%; min-height: 80px; max-height: 160px; background: #2a2a2a; color: #ddd; border: 1px solid #555; border-radius: 4px; padding: 8px; font-size: 12px; font-family: 'Consolas','Monaco',monospace; resize: vertical; outline: none; box-sizing: border-box; line-height: 1.5; }
@@ -870,7 +877,9 @@ function createSettingsPanel() {
     }
 
     const panel = _el('div', { id: 'pyt-settings-panel' });
-    panel.appendChild(_el('h2', { textContent: '⚡ Privacy & YouTube Suite v' + SUITE_VERSION }));
+    // Save & Close is on the title line as well as at the bottom: the panel is long.
+    const closeBtnTop = _el('button', { id: 'pyt-settings-close-top', className: 'pyt-save-btn', textContent: 'Save & Close' });
+    panel.appendChild(_el('div', { className: 'pyt-settings-head' }, [_el('h2', { textContent: '⚡ Privacy & YouTube Suite v' + SUITE_VERSION }), closeBtnTop]));
 
     // Region & Search
     panel.appendChild(sectionTitle('Region & Search'));
@@ -976,7 +985,7 @@ function createSettingsPanel() {
     panel.appendChild(settingRow('Block Hover Previews', 'Stop auto-playing thumbnails on hover',
         toggle('pyt-hover', SUITE_SETTINGS.hoverPreviewBlock), true));
 
-    const closeBtn = _el('button', { id: 'pyt-settings-close', textContent: 'Save & Close' });
+    const closeBtn = _el('button', { id: 'pyt-settings-close', className: 'pyt-save-btn', textContent: 'Save & Close' });
     panel.appendChild(closeBtn);
     panel.appendChild(_el('div', { className: 'pyt-shortcut-hint', textContent: 'Alt+S or Ctrl+? = settings · Alt+P = papyrus · Alt+F = focus (hide recommendations) · Alt+1‑4 = speed' }));
 
@@ -985,6 +994,7 @@ function createSettingsPanel() {
 
     _settingsOverlay.addEventListener('click', function (e) { if (e.target === _settingsOverlay) saveAndCloseSettings(); });
     closeBtn.addEventListener('click', saveAndCloseSettings);
+    closeBtnTop.addEventListener('click', saveAndCloseSettings);
     // Naming a country is asking for it: switch the override on (and off when the field is emptied).
     regionInput.addEventListener('input', function () {
         const on = regionToggle.querySelector('input');

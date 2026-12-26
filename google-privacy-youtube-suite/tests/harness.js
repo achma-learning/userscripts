@@ -15,7 +15,7 @@
 // behaviour that must keep working.
 // Results on all 38: 3.7.0 2/38 (1/29 on checks 1-29), 4.1.0 30/38, 4.2.0 38/38.
 // Checks 39-41 (YouTube link cleaning) are 4.3.0's: 4.2.0 gives 38/41, 4.3.0 41/41.
-// Checks 42-47 (region by country name, link-proof hostnames) are 4.4.0's.
+// Checks 42-47 (region by country name, link-proof hostnames) are 4.4.0's, check 48 (top Save button) is 4.4.1's.
 const { chromium } = require('playwright');
 const fs = require('fs');
 
@@ -811,6 +811,24 @@ let browser;
         const g = await page.getAttribute('#l', 'href');
         const n = mangled.split('](https://').length - SRC.split('](https://').length;
         return { pass: n > 0 && home && yt === 'https://example.net/' && g === 'https://example.com/page', detail: n + ' links injected, search home=' + home + ' yt=' + yt + ' google=' + g };
+    });
+
+    // 48. "Save & Close" is also at the top, on the title line and to its right, inside the panel and in
+    //     view as the panel opens (the other one is a long scroll down). It saves and closes too.
+    await test('panel-save-button-on-top', 'feature', async ({ page, serve }) => {
+        serve('https://www.google.com/', { body: doc(REGION_STUB) });
+        await page.goto('https://www.google.com/');
+        await openPanel(page);
+        const box = await page.evaluate(() => {
+            const r = (s) => document.querySelector(s).getBoundingClientRect();
+            const p = r('#pyt-settings-panel'), h = r('#pyt-settings-panel h2'), b = r('#pyt-settings-close-top');
+            return { sameLine: Math.abs((h.top + h.bottom) / 2 - (b.top + b.bottom) / 2) < 2, right: b.left >= h.right, inside: b.right <= p.right && b.top >= p.top, titleLines: Math.round(h.height / 21) };
+        });
+        await page.evaluate(() => { document.getElementById('pyt-endless').checked = false; });
+        await page.click('#pyt-settings-close-top');
+        const closed = await page.evaluate(() => !document.querySelector('#pyt-settings-overlay.active'));
+        const saved = (await savedSettings(page)).endlessGoogle;
+        return { pass: box.sameLine && box.right && box.inside && box.titleLines === 1 && closed && saved === false, detail: JSON.stringify(box) + ' closed=' + closed + ' endlessGoogle saved=' + saved };
     });
 
     await browser.close();
