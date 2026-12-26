@@ -4,12 +4,12 @@
 
 On Google it removes click tracking, including the new encrypted `/goto` result links. It also cleans URLs, loads result pages one after another as you scroll and hides the sites you block. On YouTube it skips and mutes ads, removes Shorts, replaces the home feed with a search box, and skips sponsor segments. It also stops videos from playing on their own. If you customise YouTube with another extension (Unhook, for example), you can switch the whole YouTube side off.
 
-- **Version:** 4.4.1
+- **Version:** 4.5.0
 - **License:** MIT
 - **Greasy Fork:** https://greasyfork.org/en/scripts/568928
 - **Dependencies:** none. One file, no build step, no `@require`, `@grant none`.
 
-> **Which line is this?** 4.4.1 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0 → 4.3.0 → 4.4.0 → 4.4.1). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.4](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/README.md#what-changed-in-44).
+> **Which line is this?** 4.5.0 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0 → 4.3.0 → 4.4.0 → 4.4.1 → 4.5.0). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.5](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/README.md#what-changed-in-45).
 
 ---
 
@@ -62,6 +62,7 @@ On Google it removes click tracking, including the new encrypted `/goto` result 
 | **Remaining time** | Time left, adjusted for playback speed | on |
 | **Default speed** (`Alt+1`–`4`) | 1× / 1.5× / 2× / 3×, applied through YouTube's own player, so its speed menu agrees | 1× |
 | **Clean search results** | Hides "people also watched" shelves in YouTube search | on |
+| **Hide AI features** | Hides YouTube's AI video summaries, the *Ask* button and its panel, and *Ask YouTube* in search. Chapters stay. | on |
 | **Auto theater / auto fullscreen** | Opens watch pages in theater mode or fullscreen | off |
 | **Reduce animations** | Removes ripples and transitions | off |
 
@@ -94,6 +95,16 @@ The shortcuts read the physical key (`KeyboardEvent.code`) when the typed charac
 - **On YouTube, `Alt+F` belongs to focus mode**, so it no longer opens Chrome's menu there. `Alt+E` still does. With *Enable on YouTube* off, `Alt+F` is Chrome's again.
 - **Embedded players on other sites cannot see your youtube.com settings.** Browsers give a YouTube player inside another site its own storage, so it uses the defaults. With *Enable on YouTube* off, those players still get ad handling and SponsorBlock.
 - **Endless scroll only stitches pages together.** The added pages are plain HTML: Google's scripts don't run in them, so "People also ask" boxes and *About this result* menus there don't open. Click the *Page N* divider to open that page normally.
+
+---
+
+## What changed in 4.5
+
+**New: *Hide AI features*** (under *Skip & Clean*, on by default). It hides the AI summary under videos in search results, below the video and in its description, the *Ask* button and its side panel, and *Ask YouTube* in the search box. Chapters look similar and stay. Switch it off if you use these features.
+
+The idea comes from [*youtube-classic*](https://codeberg.org/adamlui/youtube-classic). This version goes by the names YouTube gives those parts instead of the drawing of their sparkle icon. YouTube has since redrawn that icon, so rules that look for the old drawing miss the summaries in search results. Hiding those summaries was tested on live YouTube. The *Ask* parts were tested only on a copy, because YouTube did not show them to the signed-out test browser.
+
+[`tests/harness.js`](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/tests/harness.js) has a check for it (check 49): 49/49 pass on 4.5.0.
 
 ---
 
@@ -157,9 +168,10 @@ Built on work from the userscript community:
 - [*Endless Google*](https://openuserjs.org/scripts/tumpio/Endless_Google), and [*Pagetual*](https://github.com/hoothin/UserScripts/tree/master/Pagetual) (hoothin) for how 4.2.0 pages through Google;
 - [*YouTube and Google region setter*](https://openuserjs.org/scripts/emmaexe/YouTube_and_Google_region_setter);
 - [*Simple Sponsor Skipper*](https://greasyfork.org/scripts/453320-simple-sponsor-skipper);
-- [*youtube-classic*](https://codeberg.org/adamlui/youtube-classic) (adamlui);
+- [*youtube-classic*](https://codeberg.org/adamlui/youtube-classic) (adamlui), also for the idea of hiding AI features;
 - [*YouTube Disable Autoplaying*](https://gist.github.com/lumynou5/b036f405a0888bf9c3b9a3f560e36f3d) (lumynou5);
 - [*YouTube NonStop*](https://github.com/lawfx/YoutubeNonStop);
-- [*AdsBypasser*](https://adsbypasser.github.io/).
+- [*AdsBypasser*](https://adsbypasser.github.io/);
+- [*Control Panel for YouTube*](https://soitis.dev/control-panel-for-youtube) (Jonny Buchanan), for showing where YouTube puts its AI parts.
 
 See [`CONTEXT.md`](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/CONTEXT.md) for the architecture and the fragile parts.

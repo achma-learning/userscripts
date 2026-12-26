@@ -15,7 +15,8 @@
 // behaviour that must keep working.
 // Results on all 38: 3.7.0 2/38 (1/29 on checks 1-29), 4.1.0 30/38, 4.2.0 38/38.
 // Checks 39-41 (YouTube link cleaning) are 4.3.0's: 4.2.0 gives 38/41, 4.3.0 41/41.
-// Checks 42-47 (region by country name, link-proof hostnames) are 4.4.0's, check 48 (top Save button) is 4.4.1's.
+// Checks 42-47 (region by country name, link-proof hostnames) are 4.4.0's, check 48 (top Save button) is 4.4.1's,
+// check 49 (hide AI features) is 4.5.0's.
 const { chromium } = require('playwright');
 const fs = require('fs');
 
@@ -829,6 +830,39 @@ let browser;
         const closed = await page.evaluate(() => !document.querySelector('#pyt-settings-overlay.active'));
         const saved = (await savedSettings(page)).endlessGoogle;
         return { pass: box.sameLine && box.right && box.inside && box.titleLines === 1 && closed && saved === false, detail: JSON.stringify(box) + ' closed=' + closed + ' endlessGoogle saved=' + saved };
+    });
+
+    // 49. YouTube's AI parts go, their look-alikes stay: chapters sit in the same box as summaries, and other
+    //     buttons, chips and panels use the same elements. Attribute names as seen on live YouTube (2026-12-26).
+    await test('hide-ai-features', 'feature', async ({ page, serve }) => {
+        const ICON = '<svg><path d="M480-80q0-83-31.5-156T363-363Z"></path></svg>';
+        const meta = (id, attr) => '<div id="expandable-metadata" data-k="' + id + '"><ytd-expandable-metadata-renderer ' + attr + '><div id="header">x</div></ytd-expandable-metadata-renderer></div>';
+        const el = (k, tag, attr, inner) => '<' + tag + ' data-k="' + k + '" ' + (attr || '') + '>' + (inner || 'x') + '</' + tag + '>';
+        const ai = meta('ai-summary', 'has-video-summary=""')
+            + '<ytd-structured-description-content-renderer><div id="video-summary" data-k="ai-desc-summary">x</div>' + el('ai-desc-ask', 'yt-video-description-youchat-section-view-model') + el('ok-desc', 'div') + '</ytd-structured-description-content-renderer>'
+            + el('ai-ask', 'yt-button-view-model', '', '<button-view-model class="you-chat-entrypoint-button">Ask</button-view-model>')
+            + el('ai-ask-icon', 'yt-button-view-model', '', '<button>' + ICON + 'Ask</button>')
+            + el('ai-panel', 'ytd-engagement-panel-section-list-renderer', 'target-id="PAyouchat"')
+            + '<yt-searchbox data-k="ok-searchbox">s' + el('ai-search', 'button', 'client-ve-type="307188"') + el('ok-search', 'button', 'client-ve-type="10349"') + '</yt-searchbox>'
+            + el('ai-chip', 'yt-chip-cloud-chip-renderer', 'chip-style="STYLE_AI_MODE_CHIP"');
+        const ok = meta('ok-chapters', '') + el('ok-share', 'yt-button-view-model', '', '<button-view-model class="x">Share</button-view-model>')
+            + el('ok-panel', 'ytd-engagement-panel-section-list-renderer', 'target-id="engagement-panel-searchable-transcript"')
+            + el('ok-chip', 'yt-chip-cloud-chip-renderer', 'chip-style="STYLE_HOME_FILTER"') + '<div id="header" data-k="ok-header">' + ICON + 'x</div>';
+        serve('https://www.youtube.com/', { body: doc(ai + ok) });
+        await page.goto('https://www.youtube.com/results?search_query=cats');
+        await sleep(300);
+        const seen = () => page.evaluate(() => [...document.querySelectorAll('[data-k]')].filter((e) => e.getClientRects().length).map((e) => e.dataset.k));
+        const total = await page.evaluate(() => document.querySelectorAll('[data-k]').length);
+        const lookAlikes = await page.evaluate(() => document.querySelectorAll('[data-k^="ok-"]').length);
+        const on = await seen();
+        await openPanel(page);
+        await page.evaluate(() => { const t = document.getElementById('pyt-hide-ai'); if (t) t.checked = false; });
+        await page.click('#pyt-settings-close');
+        await sleep(200);
+        const off = await seen();
+        const okAll = on.filter((k) => k.startsWith('ok-')).length;
+        const pass = !on.some((k) => k.startsWith('ai-')) && okAll === lookAlikes && off.length === total && (await savedSettings(page)).hideAI === false;
+        return { pass, detail: 'on: visible=' + on.join(',') + ' | off: ' + off.length + '/' + total + ' visible' };
     });
 
     await browser.close();

@@ -2,7 +2,7 @@
 // @name         Google Privacy & YouTube Enhancement Suite
 // @namespace    privacy-yt-suite
 // @description  Google anti-tracking (/url + encrypted /goto links) + Endless scroll + Search blocklist + YouTube (can be switched off): search-only home, ad skip/block, SponsorBlock skipper, anti-Shorts, clean video links (no &pp=), autoplay off, optional old UI, focus mode, grid, region setter (country name or code)
-// @version      4.4.1
+// @version      4.5.0
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=YouTube.com
 // @license      MIT
 // @run-at       document-start
@@ -215,7 +215,7 @@
 // ==/UserScript==
 
 /*
- * Google Privacy & YouTube Enhancement Suite v4.4.1
+ * Google Privacy & YouTube Enhancement Suite v4.5.0
  *
  *  MODULE 1  Google Anti-Track (+ outbound tracking-param stripping)
  *  MODULE 2  YouTube Old Style UI (opt-in)   MODULE 8  Productivity (speed/theater/fullscreen)
@@ -227,7 +227,14 @@
  *  MODULE 14 SponsorBlock skipper (privacy-preserving hash-prefix lookups)
  *  MODULE 15 YouTube link cleaner (&pp=, &si=, &feature= off links and the address bar)
  *  FEATURE   Search-only home, grid, hover-preview blocker + pause, autoplay-next off,
- *            search-shelf cleanup, reduce animations, settings panel (Alt+S / Ctrl+?)
+ *            search-shelf cleanup, hide AI features, reduce animations, settings panel (Alt+S / Ctrl+?)
+ *
+ * v4.5.0
+ *  NEW
+ *  - "Hide AI Features" (Skip & Clean, on by default): hides YouTube's AI video summaries, the "Ask"
+ *    button, section and side panel, and "Ask YouTube" in search. Idea: youtube-classic. It finds
+ *    them by the drawing of the sparkle icon; this goes by the names YouTube gives those parts,
+ *    because YouTube has since redrawn the icon. Chapters and other panels stay.
  *
  * v4.4.1
  *  NEW
@@ -373,7 +380,7 @@ const ENV = Object.freeze({
     isGoogleSearch: /^(www\.)?google\.[a-z.]+$/.test(location.hostname),
     isGoogleNews: location.hostname === 'news.google.com',
 });
-const SUITE_VERSION = '4.4.1';
+const SUITE_VERSION = '4.5.0';
 
 // ============================================================
 // SHARED: Frame guard
@@ -418,6 +425,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     sbCategories: 'recommended',
     disableAutoplay: true,
     cleanSearchShelves: true,
+    hideAI: true,
     skipRedirectPages: true,
     cleanOutboundLinks: true,
     cleanYouTubeLinks: true,
@@ -964,6 +972,8 @@ function createSettingsPanel() {
         toggle('pyt-noautoplay', SUITE_SETTINGS.disableAutoplay), true));
     panel.appendChild(settingRow('Clean Search Results', 'Hide "people also watched" / recommendation shelves in YouTube search',
         toggle('pyt-clean-search', SUITE_SETTINGS.cleanSearchShelves), true));
+    panel.appendChild(settingRow('Hide AI Features', 'Hide YouTube\'s AI video summaries, the "Ask" button and panel, and "Ask YouTube" in search',
+        toggle('pyt-hide-ai', SUITE_SETTINGS.hideAI), true));
     panel.appendChild(settingRow('Reduce Animations', 'Hide click ripples and UI transitions for snappier navigation',
         toggle('pyt-reduce-motion', SUITE_SETTINGS.reduceMotion), true));
 
@@ -1040,6 +1050,7 @@ function saveAndCloseSettings() {
     SUITE_SETTINGS.sbCategories = $('pyt-sb-cats').value || 'recommended';
     SUITE_SETTINGS.disableAutoplay = $('pyt-noautoplay').checked;
     SUITE_SETTINGS.cleanSearchShelves = $('pyt-clean-search').checked;
+    SUITE_SETTINGS.hideAI = $('pyt-hide-ai').checked;
     SUITE_SETTINGS.reduceMotion = $('pyt-reduce-motion').checked;
     SUITE_SETTINGS.skipRedirectPages = $('pyt-skip-redirect').checked;
     SUITE_SETTINGS.cleanOutboundLinks = $('pyt-clean-links').checked;
@@ -1916,6 +1927,17 @@ const hoverStyleEl = makeToggleStyle('pyt-hover-block-style',
 const searchShelvesStyleEl = makeToggleStyle('pyt-search-shelves-style',
     'ytd-search ytd-shelf-renderer,ytd-search ytd-horizontal-card-list-renderer,ytd-search ytd-reel-shelf-renderer,ytd-search ytd-secondary-search-container-renderer,ytd-search ytd-search-pyv-renderer,ytd-search ytd-promoted-sparkles-text-search-renderer,ytd-search grid-shelf-view-model,ytm-search ytm-shelf-renderer,ytm-search ytm-reel-shelf-renderer{display:none!important}');
 
+// YouTube's AI parts (idea: youtube-classic). Go by YouTube's names for them, not by the sparkle icon: YouTube redrew it
+// (M480-80q0... -> M12 2c.39...), and rules for the old drawing went blind. #expandable-metadata also holds chapters:
+// only [has-video-summary] marks a summary. Never hide by "div#header": the search page and side menu use that id.
+const hideAIStyleEl = makeToggleStyle('pyt-hide-ai-style',
+    // summaries: search results, under the video, in the description
+    '#expandable-metadata:has(>ytd-expandable-metadata-renderer[has-video-summary]),ytd-expandable-metadata-renderer[has-video-summary],ytd-structured-description-content-renderer #video-summary,' +
+    // "Ask": button (the icon is the fallback, on buttons only), section in the description, side panel
+    '.you-chat-entrypoint-button,yt-button-view-model:has(>.you-chat-entrypoint-button),yt-button-view-model:has(path[d^="M480-80q0-83-31.5-156T363"]),yt-video-description-youchat-section-view-model,ytd-engagement-panel-section-list-renderer[target-id="PAyouchat"],' +
+    // "Ask YouTube": button and suggestions in the search box, chip above the results
+    'yt-searchbox [client-ve-type="307188"],.ytSearchboxComponentAiSuggestionsContainer,yt-chip-cloud-chip-renderer[chip-style="STYLE_AI_MODE_CHIP"]{display:none!important}');
+
 // Comments: their own switch since 4.2.0 (focus mode used to hide them too).
 const hideCommentsStyleEl = makeToggleStyle('pyt-hide-comments-style', 'ytd-comments#comments,ytd-watch-flexy #comments{display:none!important}');
 // Reduce animations: ripples + transitions on common interactive UI (spinners/player untouched)
@@ -1944,6 +1966,7 @@ function applyStyleToggles() {
     adBlurStyleEl.media = SUITE_SETTINGS.adBlur ? 'all' : 'not all';
     hoverStyleEl.media = SUITE_SETTINGS.hoverPreviewBlock ? 'all' : 'not all';
     searchShelvesStyleEl.media = SUITE_SETTINGS.cleanSearchShelves ? 'all' : 'not all';
+    hideAIStyleEl.media = SUITE_SETTINGS.hideAI ? 'all' : 'not all';
     reduceMotionStyleEl.media = SUITE_SETTINGS.reduceMotion ? 'all' : 'not all';
     hideCommentsStyleEl.media = SUITE_SETTINGS.hideComments ? 'all' : 'not all';
     const cols = SUITE_SETTINGS.gridColumns || 5;

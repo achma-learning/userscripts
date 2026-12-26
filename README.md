@@ -13,7 +13,7 @@ others :
   https://fmhy.net/internet-tools#google-search-tools
 
 a collection of good userscripts
-1. https://github.com/adamlui/youtube-classic?tab=readme-ov-file | https://github.com/adamlui/youtube-classic
+1. https://codeberg.org/adamlui/youtube-classic | userscript: https://scriptcat.org/scripts/code/6345/youtube-classic.user.js
    a. https://greasyfork.org/en/scripts/439993-youtube-shorts-redirect
    b.
 3. https://greasyfork.org/en/scripts/568925
