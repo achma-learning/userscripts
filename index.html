@@ -346,7 +346,7 @@
   .sc-source { font-size: 10px; color: var(--dim); }
   .sc-source span { color: var(--muted); }
 
-  .sc-actions { display: flex; gap: 8px; margin-top: 4px; }
+  .sc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
   .sc-btn {
     padding: 6px 12px; border-radius: 7px;
     font-family: var(--mono); font-size: 10px;
@@ -702,11 +702,14 @@ const SCRIPTS = [
     name: 'YouTube Classic',
     desc: 'Restores the old YouTube layout, removes Shorts from sidebar, brings back dislike counts and classic home feed.',
     category: 'YouTube',
-    source: 'GitHub',
+    source: 'ScriptCat',
     tagClass: 'cat-yt',
-    installUrl: 'https://raw.githubusercontent.com/adamlui/youtube-classic/main/youtube-classic.user.js',
+    installUrl: 'https://scriptcat.org/scripts/code/6345/youtube-classic.user.js',
     links: [
-      { label: '↗ GitHub', url: 'https://github.com/adamlui/youtube-classic' },
+      { label: '↗ Codeberg', url: 'https://codeberg.org/adamlui/youtube-classic' },
+      { label: '↗ Chrome', url: 'https://chromewebstore.google.com/detail/youtube-classic/keehjmmhefapnbammgjhdppfeekdiepk' },
+      { label: '↗ Edge', url: 'https://microsoftedge.microsoft.com/addons/detail/youtube-classic/gbdiffmdamghkpgfljpmoflcleedkdeg' },
+      { label: '↗ Firefox', url: 'https://addons.mozilla.org/firefox/addon/yt-classic/' },
     ]
   },
   {

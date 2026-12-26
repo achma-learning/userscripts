@@ -1,5 +1,5 @@
 # achma-learning/userscripts — AI Context File
-_Last synced: 2026-12-26 @ 861c40c (suite 4.4.1, credits linked)_
+_Last synced: 2026-12-26 @ 59e5c6d (suite 4.5.0)_
 
 ## 1. What This Is (Plain English)
 
@@ -57,7 +57,7 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
 
 | File | Lines | What it is |
 |---|---|---|
-| `google-privacy-youtube-suite/Google Privacy & YouTube Enhancement Suite.js` | 2.9k | **The flagship.** v4.4.1, built on the author's installed 3.7.0 (via 4.1.0, 4.2.0 and 4.3.0). The repo's earlier 4.0.0 rewrite was never adopted and lives in git history. Public on Greasy Fork. Read its `CONTEXT.md` (§1 explains the two lines) before touching it. |
+| `google-privacy-youtube-suite/Google Privacy & YouTube Enhancement Suite.js` | 2.9k | **The flagship.** v4.5.0, built on the author's installed 3.7.0 (via 4.1.0, 4.2.0 and 4.3.0). The repo's earlier 4.0.0 rewrite was never adopted and lives in git history. Public on Greasy Fork. Read its `CONTEXT.md` (§1 explains the two lines) before touching it. |
 | `google-privacy-youtube-suite/tests/harness.js` | 0.8k | The suite's Playwright harness, with 48 behavioural checks. Not shipped to users. |
 | `google-custom.js` | 3.0k | The **older sibling fork** of the suite (v4.3.x). Same module numbers. Auto-updates from `main`. |
 | `claude-automation.js` | 0.8k | claude.ai: schedule one send, or run a queue of prompts with random gaps. Resumes when the usage limit resets. Uses `GM_*` storage. |
@@ -118,7 +118,8 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
 
 ## 7. Current State
 
-- **Last shipped:** **Privacy Suite v4.4.1** (branch `claude/wizardly-pascal-1e7tfc`). The region override takes a country name or a 2-letter code and now reaches every search, not just the first in a tab. Hostname checks are regexes, so a paste through a chat no longer breaks them. The settings panel has a second *Save & Close* button at the top. Harness: 48/48.
+- **Newest:** **Privacy Suite v4.5.0** (branch `claude/wizardly-pascal-1e7tfc`). *Hide AI Features*, learned from youtube-classic. First checks on live YouTube: home and search pages work. Harness: 49/49.
+- **Before that:** **Privacy Suite v4.4.1** (branch `claude/wizardly-pascal-1e7tfc`). The region override takes a country name or a 2-letter code and now reaches every search, not just the first in a tab. Hostname checks are regexes, so a paste through a chat no longer breaks them. The settings panel has a second *Save & Close* button at the top. Harness: 48/48.
 - **Before that:** **Privacy Suite v4.3.0** (branch `claude/gifted-cori-361wg2`). It adds a YouTube link cleaner (Module 15, on by default): video links and the address bar lose `&pp=` (it encodes your search), `&si=` and `&feature=`. Harness: 41/41.
 - **Before that:** branch `claude/compassionate-volta-cvw3wf`.
   - **Privacy Suite v4.2.0** answers the author's feedback on 4.1.0:
@@ -130,8 +131,8 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
   - **Privacy Suite v4.1.0** (before it) fixed 3.7.0's bugs (harness: 1/29 → 29/29), resolves Google's encrypted `/goto` links locally and adds ideas from issue #22's references.
   - **google-custom 4.3.2** gets the suite's YouTube dialog fixes.
 - **Next up:**
-  1. Check the suite's endless scroll, YouTube switches, link cleaner and region override on the live sites (the harness uses stubs).
-  2. Decide which features of the unadopted suite 4.0.0 to port onto 4.4.1 (suite CONTEXT.md §1).
+  1. Check the suite in a normal browser where a robot check blocked the cloud container: Google Search and YouTube video pages (suite CONTEXT.md §6).
+  2. Decide which features of the unadopted suite 4.0.0 to port onto 4.5.0 (suite CONTEXT.md §1).
   3. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6). The suite's Module 15 (YouTube link cleaner) is not in `google-custom.js` either.
   4. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube.
 
@@ -144,7 +145,6 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
   - A schedule missed by more than 10 s (browser closed) is silently dropped, not sent late.
   - `waitForResponse()` treats "send button enabled" as "Claude finished". The button stays disabled while the input is empty, so each step may wait the full 5-minute timeout. Better: watch for the Stop button or `[data-is-streaming]`.
 - `index.html`:
-  - The *YouTube Classic* entry installs from `github.com/adamlui`, an account GitHub search no longer finds (2026-12-26). Issue #22 gives its new home, `codeberg.org/adamlui/youtube-classic`. Look up the install address there in a browser. The root `README.md` has the same old link.
   - The generated installer uses `@match *://*/*`, so its "Install N scripts" button appears on **every website** until it is removed.
   - The code preview's highlighter wraps `"…"` inside its own `class="…"` attributes, which garbles URLs in the preview (the downloaded file is fine).
   - `JSON.parse(localStorage…)` has no `try`.

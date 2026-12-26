@@ -1,5 +1,5 @@
 # Google Privacy & YouTube Enhancement Suite — AI Context File
-_Last synced: 2026-12-26 (v4.4.1)_
+_Last synced: 2026-12-26 (v4.5.0)_
 
 ## 1. What This Is (Plain English)
 
@@ -7,11 +7,11 @@ _Last synced: 2026-12-26 (v4.4.1)_
   - On Google it removes click tracking (including the encrypted `/goto` links), cleans URLs, loads result pages one after another as you scroll and hides the sites you block.
   - On YouTube it skips ads, removes Shorts, replaces the home feed with a search box, skips sponsor segments, stops videos from playing on their own and strips tracking (`&pp=`, `&si=`, `&feature=`) from video links. The whole YouTube side can be switched off ("Enable on YouTube").
 - **Why it exists:** Google and YouTube are built to keep you clicking. This makes them usable for research and lectures. It started as a merge of several separate userscripts that fought each other when installed side by side.
-- **Who uses it:** Mostly the author, plus Greasy Fork installs (script 568928). Greasy Fork syncs from this repo and serves 4.4.1 (checked 2026-12-26).
+- **Who uses it:** Mostly the author, plus Greasy Fork installs (script 568928). Greasy Fork syncs from this repo, so a merge to `main` is a release (4.4.1 arrived within minutes, checked 2026-12-26).
 - **Vibe:** Polished personal tool. Heavily commented, written defensively, no dependencies on purpose. One big file, because userscripts ship as one file anyway.
 
 ### Two version lines (read this first)
-- **The 3.x → 4.1.0 → 4.2.0 → 4.3.0 → 4.4.x line** is what the author actually runs. The file in this folder is 4.4.1. 4.1.0 was built on the author's installed 3.7.0, 4.2.0 answers the author's feedback on 4.1.0, 4.3.0 adds the YouTube link cleaner and 4.4.0 the region override by country name, both asked for by the author.
+- **The 3.x → 4.1.0 → 4.2.0 → 4.3.0 → 4.4.x → 4.5.0 line** is what the author actually runs. The file in this folder is 4.5.0. 4.1.0 was built on the author's installed 3.7.0, 4.2.0 answers the author's feedback on 4.1.0, 4.3.0 adds the YouTube link cleaner and 4.4.0 the region override by country name, both asked for by the author.
 - **The repo's 4.0.0** (commit `7da8de7`, PR #19) was a separate rewrite that the author never adopted. It added:
   - study notes, resume playback, per-channel speed, an A-B loop and a session timer;
   - a diagnostics panel and the `registerLayer` system;
@@ -46,7 +46,7 @@ node tests/harness.js "Google Privacy & YouTube Enhancement Suite.js"
 
 - It needs Playwright with Chromium (`npm i playwright && npx playwright install chromium`).
 - Add a second argument (a regex) to run only the checks whose names match.
-- Expected: **48/48** on 4.4.1. For comparison: 4.3.0 gives 41/47 on checks 1–47 (it fails the 6 region and hostname checks), 4.2.0 gives 38/41 on checks 1–41 (it fails the 3 link-cleaner checks), 4.1.0 gives 30/38 on checks 1–38 (it fails 8 of the 9 checks added in 4.2.0: they are the bugs the author reported) and the author's 3.7.0 gives 2/38 (1/29 on the original checks).
+- Expected: **49/49** on 4.5.0. For comparison: 4.4.1 gives 48/49 (it fails `hide-ai-features`), 4.3.0 gives 41/47 on checks 1–47 (it fails the 6 region and hostname checks), 4.2.0 gives 38/41 on checks 1–41 (it fails the 3 link-cleaner checks), 4.1.0 gives 30/38 on checks 1–38 (it fails 8 of the 9 checks added in 4.2.0: they are the bugs the author reported) and the author's 3.7.0 gives 2/38 (1/29 on the original checks).
 - The checks are independent, so several processes can each run a part of them (the second argument) at the same time.
 - `youtube-clean-links` runs only the 3 link-cleaner checks. Check 40 imitates a script that saved `pushState` before the suite wrapped it by calling an `<iframe>`'s native `History.prototype.pushState` on the page's `history`.
 
@@ -65,10 +65,10 @@ How the harness works:
 
 - **Language + runtime:** Plain browser JavaScript (ES2022: it uses class static fields). No transpiler, no TypeScript. Nothing here is a Node project.
 - **Framework / key libraries:** None. Zero dependencies is deliberate (`@grant none`, no `@require`).
-- **What kind of project:** A userscript (Tampermonkey / Violentmonkey / Greasemonkey). One file, about 2,950 lines.
+- **What kind of project:** A userscript (Tampermonkey / Violentmonkey / Greasemonkey). One file, about 2,980 lines.
 - **External services:** only `sponsor.ajay.app` (SponsorBlock, on by default in this line). It is a hash-prefix lookup, so only 4 hex characters of `SHA-256(videoId)` leave the browser. The age-bypass module and its proxy hosts were removed in 3.7.0.
 - **Key metadata** (lines 1–215):
-  - `@version 4.4.1`, `@license MIT`;
+  - `@version 4.5.0`, `@license MIT`;
   - `@run-at document-start`, `@grant none`;
   - **no `@noframes`** (see §5, frame guard);
   - 199 `@match` lines: every Google ccTLD plus youtube.com, youtube-nocookie.com and music.youtube.com.
@@ -85,36 +85,36 @@ How the harness works:
 | Line | What lives there |
 |---|---|
 | 1–215 | `==UserScript==` metadata. Do not "tidy" the `@match` lines |
-| 217–354 | Module list + changelog (4.4.1, 4.4.0, 4.3.0, 4.2.0, 4.1.0, then 3.x) |
-| 365 | `ENV`: hostname gates (`isGoogleSearch`, `isYouTube`, `isYouTubeDesktop`, `isYouTubeMusic`, `isGoogleNews`…) |
-| 376–392 | `SUITE_VERSION`, `IN_FRAME`, `IS_YT_EMBED`, **frame guard**, `_isGoogleSearchPath()` |
-| 397–448 | `SETTINGS_KEY`, `DEFAULT_SETTINGS`, `_loadSettings()` with the **one-time migrations** (`settingsVersion`) |
-| 455 | **`YT_ON`**: the "Enable on YouTube" master switch, read once at load |
-| 461–491 | `_safeRun`, `_whenRoot`, `_appendToHead`, `_setRootClass`, `_visible`, `_keyIs` |
-| 497 | `BLOCK_PRESETS`, `normalizeBlockedDomain`, `buildBlocklist` (shared by the panel and Module 12) |
-| 526 | Countries: `YT_COUNTRIES` (YouTube's list), `countryIndex()`, `resolveCountry()` (name or code → code), `countryLabel()` |
-| 593 | `getRealLinkFromGoogleUrl()`: the shared link decoder, including `/goto` resolution. **Stringified into the page**, see §6 |
-| 681 | Shared `MutationObserver` + `registerMutationCallback` |
-| 798 | Papyrus font (`PAPYRUS_HERE`, icon-font exclusions) |
-| 827 / 1014 | `createSettingsPanel()` / `saveAndCloseSettings()` |
-| 1092 / 1134 | Gear button (`GEAR_HERE`, Google Search only) / global shortcuts (`Alt+S`, `Alt+P`) |
-| 1161 / 1203 / 1229 | Module 7 region (`activeRegion`, `regionUrl`, `applyRegionNow`) · Module 11 URL cleaner · Module 13 redirect skipper |
-| 1252 | Module 12: search blocklist (`realHref()` → shared decoder → visible domain) |
-| 1380 | Module 1: anti-tracking, a *Don't Track Me Google* port (`setupAggresiveUglyLinkPreventer` at 1522) |
-| 1627 | Module 6: endless scroll (Pagetual-style paging, see §6) |
-| 1858 | **Start of the YouTube closure** (`if (YT_ON)` → `_safeRun('YouTube:SharedInit')`). Everything YouTube-side lives in it, except Modules 2, 14 and 15 |
-| 1864 | `ytCSS`: ad, focus and scroll CSS; toggle styles (`hideCommentsStyleEl` at 1920) and grid CSS follow |
-| 1957 | Module 3: `shortsUrlToWatch()` + click interception |
-| 2035 | Search-only home (`SEARCH_HOME_HERE`) |
-| 2059–2193 | Module 4: ads (`_getPlayerEl`, `_adPlaying`, `skipVideoAd`, `watchAdClass`) and nag removal (`removeNagDialogs`) |
-| 2197–2258 | "Still watching?": activity pulse, `_lastUserInput`, `_swState`, `handleStillWatching()` |
-| 2263 | `initUnifiedYTObserver()`: dialog-only detection + search-home keep-alive |
-| 2333 | Autoplay-next off; play listener (hover previews, trailers, Join video) |
-| 2363 | Module 8: default speed / theater / fullscreen (skipped on YouTube Music) |
-| 2532 | `startAllYTSystems()`: the YouTube entry point |
-| 2572 | Module 2: old-style UI (`class YTP`, experiment flags). **Opt-in** (`oldYouTubeUI`) |
-| 2702 | Module 14: SponsorBlock |
-| 2839 | Module 15: YouTube link cleaner (`stripYTTracking()`, the `History.prototype` wrap, `linkObserver`), see §6 |
+| 217–361 | Module list + changelog (4.5.0, 4.4.1, 4.4.0, 4.3.0, 4.2.0, 4.1.0, then 3.x) |
+| 372 | `ENV`: hostname gates (`isGoogleSearch`, `isYouTube`, `isYouTubeDesktop`, `isYouTubeMusic`, `isGoogleNews`…) |
+| 383–399 | `SUITE_VERSION`, `IN_FRAME`, `IS_YT_EMBED`, **frame guard**, `_isGoogleSearchPath()` |
+| 404–456 | `SETTINGS_KEY`, `DEFAULT_SETTINGS`, `_loadSettings()` with the **one-time migrations** (`settingsVersion`) |
+| 463 | **`YT_ON`**: the "Enable on YouTube" master switch, read once at load |
+| 469–499 | `_safeRun`, `_whenRoot`, `_appendToHead`, `_setRootClass`, `_visible`, `_keyIs` |
+| 505 | `BLOCK_PRESETS`, `normalizeBlockedDomain`, `buildBlocklist` (shared by the panel and Module 12) |
+| 534 | Countries: `YT_COUNTRIES` (YouTube's list), `countryIndex()`, `resolveCountry()` (name or code → code), `countryLabel()` |
+| 601 | `getRealLinkFromGoogleUrl()`: the shared link decoder, including `/goto` resolution. **Stringified into the page**, see §6 |
+| 689 | Shared `MutationObserver` + `registerMutationCallback` |
+| 806 | Papyrus font (`PAPYRUS_HERE`, icon-font exclusions) |
+| 835 / 1024 | `createSettingsPanel()` / `saveAndCloseSettings()` |
+| 1103 / 1145 | Gear button (`GEAR_HERE`, Google Search only) / global shortcuts (`Alt+S`, `Alt+P`) |
+| 1172 / 1214 / 1240 | Module 7 region (`activeRegion`, `regionUrl`, `applyRegionNow`) · Module 11 URL cleaner · Module 13 redirect skipper |
+| 1263 | Module 12: search blocklist (`realHref()` → shared decoder → visible domain) |
+| 1391 | Module 1: anti-tracking, a *Don't Track Me Google* port (`setupAggresiveUglyLinkPreventer` at 1533) |
+| 1638 | Module 6: endless scroll (Pagetual-style paging, see §6) |
+| 1869 | **Start of the YouTube closure** (`if (YT_ON)` → `_safeRun('YouTube:SharedInit')`). Everything YouTube-side lives in it, except Modules 2, 14 and 15 |
+| 1875 | `ytCSS`: ad, focus and scroll CSS; toggle styles (`hideAIStyleEl`, `hideCommentsStyleEl` at 1942) and grid CSS follow |
+| 1980 | Module 3: `shortsUrlToWatch()` + click interception |
+| 2058 | Search-only home (`SEARCH_HOME_HERE`) |
+| 2082–2216 | Module 4: ads (`_getPlayerEl`, `_adPlaying`, `skipVideoAd`, `watchAdClass`) and nag removal (`removeNagDialogs`) |
+| 2220–2281 | "Still watching?": activity pulse, `_lastUserInput`, `_swState`, `handleStillWatching()` |
+| 2286 | `initUnifiedYTObserver()`: dialog-only detection + search-home keep-alive |
+| 2356 | Autoplay-next off; play listener (hover previews, trailers, Join video) |
+| 2386 | Module 8: default speed / theater / fullscreen (skipped on YouTube Music) |
+| 2555 | `startAllYTSystems()`: the YouTube entry point |
+| 2595 | Module 2: old-style UI (`class YTP`, experiment flags). **Opt-in** (`oldYouTubeUI`) |
+| 2725 | Module 14: SponsorBlock |
+| 2862 | Module 15: YouTube link cleaner (`stripYTTracking()`, the `History.prototype` wrap, `linkObserver`), see §6 |
 
 ### Storage
 One `localStorage` key: `__pyt_suite_settings__`. It is per origin, so google.com, google.co.uk and youtube.com each keep their own copy.
@@ -182,6 +182,14 @@ The function is **stringified and run in the page** (`')(' + getRealLinkFromGoog
 - **Ad detection:** "an ad is on screen" means the player has the `ad-showing` or `ad-interrupting` class (`_adPlaying(player)`). Overlay nodes (survey, "ad ends in" countdown) can linger after an ad. Treating them as an ad made 3.x fast-forward real videos.
 - **After an ad:** the speed is restored from `player.getPlaybackRate()`. YouTube resets the element's rate to 1 during ads, so a rate read during the ad is useless. Mute goes through `player.mute()` and `player.unMute()` first. Volume 0 is undone.
 
+### Hide AI features (4.5.0)
+- **Go by YouTube's own names, not by the sparkle icon.** The idea is youtube-classic's, but its rules look for the icon's path, `M480-80q0-83…`. YouTube has redrawn the icon (`M12 2c.39 0 .71…` on live search results, 2026-12-26), so those rules left every summary visible. The attribute `has-video-summary` was there each time.
+- `#expandable-metadata` also holds **chapters**. Only `[has-video-summary]` marks a summary.
+- **Never hide by `div#header`**, as youtube-classic does. The live search page, its section lists and the side menu use that id too.
+- **Seen live:** the summary in search results. **Not seen live:** the *Ask* button, section and panel, and *Ask YouTube* in search. YouTube did not show them to the signed-out test browser. Their names (`you-chat-entrypoint-button`, `PAyouchat`, `STYLE_AI_MODE_CHIP`, ve-type `307188`) come from the code YouTube served that day. If one shows up again, look for a renamed one first.
+- The home page's AI and Playables shelves need no rule: `buildGridCSS()` already hides every `ytd-rich-section-renderer` there.
+- *Control Panel for YouTube* knows these parts well, but it is **All Rights Reserved**: do not copy its code.
+
 ### Old-style UI (Module 2)
 - **Opt-in since 4.2.0** (`oldYouTubeUI`, default off). Until 4.1.0 fixed a corrupted hostname literal it never ran at all. Once it ran, its experiment flags could leave the comments or the recommendations column empty on current YouTube, which the author reported. Keep it opt-in unless it is re-checked against live YouTube.
 - It only changes runtime flags (no cookie, no storage), so switching it off and reloading restores YouTube's own layout.
@@ -220,12 +228,15 @@ The function is **stringified and run in the page** (`')(' + getRealLinkFromGoog
 - **Skip Redirect Pages** also skips Google's "you are leaving Google" safety check. The settings text says so.
 - **`Alt+F` (focus mode)** takes Chrome's menu shortcut on YouTube. `Alt+E` still opens the menu.
 - **Embedded players on other sites use default settings.** Browsers partition storage per top-level site, so a youtube.com player inside another site cannot read youtube.com's settings. With "Enable on YouTube" off, such players still get ad handling and SponsorBlock.
-- **The harness uses stub pages.** Google's real markup (pager, `_setImagesSrc`, `google.ldi`) and YouTube's experiment-flag behaviour were never checked live from here. Neither was the link cleaner against YouTube's real router.
+- **The harness uses stub pages.** Live checks from a cloud container (2026-12-26, signed out):
+  - **Worked on live YouTube:** home and search pages load with no script errors. The search-only home, Shorts hiding, the region (`GL` became `MA`), the link cleaner (56 `pp=` links → 0) and the AI summary switch all do their job.
+  - **Blocked by a robot check:** Google Search, and video pages after the first load. Do not work around it; check those in a normal browser. So Google's real markup (pager, `_setImagesSrc`, `google.ldi`), ads, SponsorBlock and the experiment flags are still unchecked live.
 - **The link cleaner does not touch the Share dialog.** Its `youtu.be/ID?si=…` text box is YouTube's own field, not a link.
 
 ## 7. Current State
 
-- **Last shipped:** v4.4.1 (branch `claude/wizardly-pascal-1e7tfc`): a second *Save & Close* button on the panel's title line.
+- **Newest:** v4.5.0 (branch `claude/wizardly-pascal-1e7tfc`): *Hide AI Features*, on by default, learned from youtube-classic 2026.12.4.1.
+- **Before that:** v4.4.1 (same branch): a second *Save & Close* button on the panel's title line.
 - **Same branch:** v4.4.0. The region override takes a country name or code and reaches every search, and the hostname checks survive a paste through a chat.
 - **Before that:** v4.3.0 (branch `claude/gifted-cori-361wg2`). It adds the YouTube link cleaner (Module 15, "Clean YouTube Links", on by default) the author asked for: no `&pp=` on video links or in the address bar.
 - **Before that:** v4.2.0 (commit `3008c8b`) answered the author's feedback on 4.1.0:
@@ -236,9 +247,10 @@ The function is **stringified and run in the page** (`')(' + getRealLinkFromGoog
   - Papyrus and focus mode are off by default, with a one-time reset of saved settings.
 - **Earlier:** v4.1.0 (commit `5757ed9`) fixed 3.7.0's bugs, resolved `/goto` links and added ideas from issue #22's references. The age bypass stays removed, as issue #22 asked.
 - **Next up:**
-  1. Check endless scroll, the YouTube switches, the link cleaner and the region override on the live sites (the harness uses stubs).
+  1. Check in a normal browser what the robot check blocked here: endless scroll and `/goto` links on Google, ads and SponsorBlock on video pages, and the *Ask* button signed in.
   2. Decide which 4.0.0 features to port onto this line (§1), one at a time, each with a harness check.
-  3. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube thumbnails (not started).
+  3. Undecided: dislike counts (youtube-classic uses the Return YouTube Dislike service). It would send every video ID to a third party, unlike SponsorBlock's 4-character hash, so it should be off by default.
+  4. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube thumbnails (not started).
 
 ## 8. Update Protocol (Verbatim)
 
