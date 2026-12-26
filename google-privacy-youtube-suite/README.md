@@ -4,19 +4,19 @@
 
 On Google it removes click tracking, including the new encrypted `/goto` result links. It also cleans URLs, loads result pages one after another as you scroll and hides the sites you block. On YouTube it skips and mutes ads, removes Shorts, replaces the home feed with a search box, and skips sponsor segments. It also stops videos from playing on their own. If you customise YouTube with another extension (Unhook, for example), you can switch the whole YouTube side off.
 
-- **Version:** 4.3.0
+- **Version:** 4.4.0
 - **License:** MIT
 - **Greasy Fork:** https://greasyfork.org/en/scripts/568928
 - **Dependencies:** none. One file, no build step, no `@require`, `@grant none`.
 
-> **Which line is this?** 4.3.0 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0 → 4.3.0). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.3.0](#what-changed-in-430).
+> **Which line is this?** 4.4.0 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0 → 4.3.0 → 4.4.0). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.4.0](#what-changed-in-440).
 
 ---
 
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
-2. Open [`Google Privacy & YouTube Enhancement Suite.js`](./Google%20Privacy%20%26%20YouTube%20Enhancement%20Suite.js), click **Raw**, and your userscript manager offers to install it.
+2. Open [`Google Privacy & YouTube Enhancement Suite.js`](./Google%20Privacy%20%26%20YouTube%20Enhancement%20Suite.js), click **Raw**, and your userscript manager offers to install it. Install from **Raw**, not from a copy pasted in a chat or a Markdown page: those can turn web addresses inside the code into links and break it.
 3. Press **`Alt+S`** on Google or YouTube to open the settings. On Google Search there is also a ⚙ button in the bottom-right corner.
 
 > The `@updateURL` points at Greasy Fork. A copy installed from this repo will later "update" itself to whatever version is published there.
@@ -36,7 +36,7 @@ On Google it removes click tracking, including the new encrypted `/goto` result 
 | **Search URL cleaner** | Removes tracking parameters from the address bar. It leaves AI Mode (`udm=50`) alone, because AI Mode stores its conversation in those parameters. | on |
 | **Endless scroll** | Loads result pages one after another as you scroll, following Google's own *Next* link. Only on plain result lists (All, Web, News, Videos, Forums, Books). It continues from the page you are on and stops at the last page, at a CAPTCHA or after 3 failed loads. Each page gets a *Page N* divider that links to it, and its thumbnails. The pager at the bottom follows the last page loaded. | on |
 | **Search blocklist** | Hides results from domains you list (one per line, `https://` and paths are accepted). The optional *Social media* preset adds 6 domains. Matching uses the real link first, then the visible domain. | empty |
-| **Region override** | Forces a country (`gl=`) on Google and YouTube | off |
+| **Region override** | Searches Google and YouTube as if from the country you name. Type its name or its 2-letter code: `Morocco`, `Maroc` (in a French browser) and `MA` all give `gl=MA`. The code is then added to every search. | off |
 | **Papyrus font** (`Alt+P`) | Papyrus with larger text, on Google Search/News and YouTube only. Icons stay icons. Off means the sites' normal fonts. | off |
 
 ### YouTube
@@ -85,7 +85,7 @@ The shortcuts read the physical key (`KeyboardEvent.code`) when the typed charac
 
 ## Notes and gotchas
 
-- **Most settings apply on *Save*.** *Enable on YouTube*, *Old YouTube layout*, endless scroll and the region override apply on the next page load.
+- **Most settings apply on *Save*.** *Enable on YouTube*, *Old YouTube layout* and endless scroll apply on the next page load. The region override redoes the open search at once. On a video page it waits for the next page load, so your video doesn't restart.
 - **Settings are per site.** They live in `localStorage`, so google.com, google.co.uk and youtube.com each keep their own copy. Moving them to `GM_setValue` would need a `@grant`, which would move the script out of page context and break the anti-tracking hooks.
 - **SponsorBlock is the only feature that talks to a third party** (`sponsor.ajay.app`). Turn it off under *Skip & Clean* if you want none.
 - **When a `/goto` link can't be resolved** (Google changed its page data), the blocklist falls back to the domain shown under the result.
@@ -94,6 +94,15 @@ The shortcuts read the physical key (`KeyboardEvent.code`) when the typed charac
 - **Endless scroll only stitches pages together.** The added pages are plain HTML: Google's scripts don't run in them, so "People also ask" boxes and *About this result* menus there don't open. Click the *Page N* divider to open that page normally.
 
 ---
+
+## What changed in 4.4.0
+
+- **The region override takes a country name or a code.** The field suggests countries as you type and shows the code it found under it. Case, accents and punctuation don't matter, and names in your browser's languages work too. Naming a country switches the override on, and *Save* applies it to the open search. If the name is unknown, the panel says so and stays open.
+- **Which countries:** the 109 that [YouTube accepts](https://www.searchapi.io/docs/parameters/youtube/gl), plus every other country for Google Search. The panel marks those as *Google only*. The names come with the script and the browser, so nothing is looked up online.
+- **Fixed: only the first search in a tab got the country.** The guard against reload loops remembered the path, `/search`, which is the same for every search. It now remembers the full address.
+- **The script survives a paste through a chat.** Some chats and Markdown pages turn the text `www.youtube.com` into a link, inside the code as well. That broke 3.7.0, and it switches off the search-only home and part of the link cleaning in a 4.3.0 copied that way. The hostname checks are now written in a form those pages leave alone.
+
+Each part has a check in [`tests/harness.js`](./tests/harness.js) (checks 42–47): 47/47 pass on 4.4.0, and 4.3.0 fails all 6 new ones.
 
 ## What changed in 4.3.0
 
