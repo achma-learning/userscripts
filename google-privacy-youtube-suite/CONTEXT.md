@@ -76,9 +76,9 @@ How the harness works:
 ## 4. Code Map
 
 - `Google Privacy & YouTube Enhancement Suite.js` — **the entire project.** The header comment (from line 217) has the module list and the full changelog. Read it before the code.
-- `README.md` — the user-facing feature guide, defaults and shortcuts. Greasy Fork can sync it as the script's additional info, so its links must be full `https://` addresses: relative ones break there.
+- `README.md` — the user-facing feature guide, defaults and shortcuts. Greasy Fork syncs it as the script's page text (additional info), so write links as full `https://` addresses. Greasy Fork turns a relative file link into its raw address, which opens as plain text, and leaves `#section` links as they are (seen 2026-12-26). The *Credit* section links every project the suite builds on: add new sources there.
 - `tests/harness.js` — the test harness (§2).
-- `../index.html` — the repo's "Userscript Hub" page. Its entry for script ID 568928 is mislabelled "Don't Track Me Google". The ID is this suite (see `@downloadURL`).
+- `../index.html` — the repo's "Userscript Hub" page. Its entry for this suite (Greasy Fork 568928) keeps the old id `dont-track-google`, because saved selections refer to it.
 
 ### Landmarks inside the file
 
@@ -239,7 +239,6 @@ The function is **stringified and run in the page** (`')(' + getRealLinkFromGoog
   1. Check endless scroll, the YouTube switches, the link cleaner and the region override on the live sites (the harness uses stubs).
   2. Decide which 4.0.0 features to port onto this line (§1), one at a time, each with a harness check.
   3. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube thumbnails (not started).
-  4. Fix the `index.html` label for 568928.
 
 ## 8. Update Protocol (Verbatim)
 
