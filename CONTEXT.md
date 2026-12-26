@@ -1,11 +1,11 @@
 # achma-learning/userscripts — AI Context File
-_Last synced: 2026-12-26 @ 4b31deb (+ suite 4.4.1)_
+_Last synced: 2026-12-26 @ e4b357e (suite 4.4.1, Greasy Fork sync)_
 
 ## 1. What This Is (Plain English)
 
 - **In one sentence:** A personal toolbox of small browser add-ons ("userscripts") that make Google, YouTube, Claude.ai and Gemini less distracting and more useful for studying, plus one unrelated Windows lock-down tool.
 - **Why it exists:** Google and YouTube are built to keep you scrolling. These scripts strip tracking, ads and Shorts, and add focus helpers (search-only home, focus mode; google-custom also resumes playback). The Claude script queues prompts so they send by themselves when your usage limit resets.
-- **Who uses it:** Mostly the author. The Privacy Suite is also public on Greasy Fork (script 568928, ~1,000 installs). Everything else is personal.
+- **Who uses it:** Mostly the author. The Privacy Suite is also public on Greasy Fork (script 568928, ~1,400 installs). Everything else is personal.
 - **Vibe:** Scrappy personal tools, each one a single file. The Privacy Suite is the polished one. No build system, no tests, on purpose.
 
 ## 2. How To Run It
@@ -16,7 +16,7 @@ There is nothing to install and nothing to build. Every `.js` file is one comple
 - **Run dev:** Open the userscript manager → "Create new script" → paste the whole file → save → reload the target site (google.com, youtube.com, claude.ai, gemini.google.com).
 - **Build / deploy:**
   - `google-custom.js` → auto-updates from `raw.githubusercontent.com/.../main/google-custom.js` (`google-custom.js:213-214`). Merging to `main` **is** the release.
-  - The Privacy Suite → paste into the Greasy Fork editor for script 568928. It updates from Greasy Fork, **not** from this repo.
+  - The Privacy Suite → Greasy Fork (script 568928) syncs the file from this repo since 2026-12-26, and users update from Greasy Fork. So merging to `main` **is** the release here too. Details: the suite's CONTEXT.md §2.
   - Everything else → no update URL. Users have to re-paste by hand.
   - `index.html` → open it in a browser. Not deployed anywhere (_hosting not yet figured out_).
   - `windows-safe-mode/` → on Windows, double-click `FaradayMode.bat` (asks for admin once).
@@ -132,7 +132,7 @@ node google-privacy-youtube-suite/tests/harness.js google-custom.js 'confirm-dia
   - **google-custom 4.3.2** gets the suite's YouTube dialog fixes.
 - **Next up:**
   1. Check the suite's endless scroll, YouTube switches, link cleaner and region override on the live sites (the harness uses stubs).
-  2. Publish the suite's 4.4.1 to Greasy Fork (it serves 3.4.0), and fix the `index.html` label.
+  2. Fix the `index.html` label for 568928.
   3. Decide which features of the unadopted suite 4.0.0 to port onto 4.4.1 (suite CONTEXT.md §1).
   4. Port the remaining suite fixes into `google-custom.js` (list below), plus a live settings re-apply for YouTube (§6). The suite's Module 15 (YouTube link cleaner) is not in `google-custom.js` either.
   5. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube.

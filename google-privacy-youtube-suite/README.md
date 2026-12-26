@@ -9,17 +9,19 @@ On Google it removes click tracking, including the new encrypted `/goto` result 
 - **Greasy Fork:** https://greasyfork.org/en/scripts/568928
 - **Dependencies:** none. One file, no build step, no `@require`, `@grant none`.
 
-> **Which line is this?** 4.4.1 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0 → 4.3.0 → 4.4.0 → 4.4.1). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.4](#what-changed-in-44).
+> **Which line is this?** 4.4.1 continues the 3.x line you have installed (3.7.0 → 4.1.0 → 4.2.0 → 4.3.0 → 4.4.0 → 4.4.1). It does **not** include the extra features of the repo's 4.0.0 (study notes, resume playback, per-channel speed, A-B loop, session timer, diagnostics panel, ad-payload stripping). Its bug fixes are included. See [What changed in 4.4](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/README.md#what-changed-in-44).
 
 ---
 
 ## Install
 
 1. Install [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
-2. Open [`Google Privacy & YouTube Enhancement Suite.js`](./Google%20Privacy%20%26%20YouTube%20Enhancement%20Suite.js), click **Raw**, and your userscript manager offers to install it. Install from **Raw**, not from a copy pasted in a chat or a Markdown page: those can turn web addresses inside the code into links and break it.
+2. Open the script on [Greasy Fork](https://greasyfork.org/en/scripts/568928) and click **Install**. It then updates by itself.
 3. Press **`Alt+S`** on Google or YouTube to open the settings. On Google Search there is also a ⚙ button in the bottom-right corner.
 
-> The `@updateURL` points at Greasy Fork. A copy installed from this repo will later "update" itself to whatever version is published there.
+> Greasy Fork takes the script from this repo's `main` branch, so both have the same version.
+>
+> **To try a version before its release,** open [`Google Privacy & YouTube Enhancement Suite.js`](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/Google%20Privacy%20%26%20YouTube%20Enhancement%20Suite.js) on its branch, click **Raw**, and copy everything into your userscript manager's editor. Copy from **Raw**, not from a chat or a Markdown page: those can turn web addresses inside the code into links and break it. Such a copy updates itself from Greasy Fork once a higher version is published there.
 
 ---
 
@@ -106,14 +108,14 @@ The shortcuts read the physical key (`KeyboardEvent.code`) when the typed charac
 - **Fixed: only the first search in a tab got the country.** The guard against reload loops remembered the path, `/search`, which is the same for every search. It now remembers the full address.
 - **The script survives a paste through a chat.** Some chats and Markdown pages turn the text `www.youtube.com` into a link, inside the code as well. That broke 3.7.0, and it switches off the search-only home and part of the link cleaning in a 4.3.0 copied that way. The hostname checks are now written in a form those pages leave alone.
 
-Each part has a check in [`tests/harness.js`](./tests/harness.js) (checks 42–48): 48/48 pass on 4.4.1, and 4.3.0 fails the 6 checks added in 4.4.0.
+Each part has a check in [`tests/harness.js`](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/tests/harness.js) (checks 42–48): 48/48 pass on 4.4.1, and 4.3.0 fails the 6 checks added in 4.4.0.
 
 ## What changed in 4.3.0
 
 - **YouTube links no longer carry your search.** Every video link YouTube gives you ends in `&pp=…`. That value is a small base64-encoded record (protobuf), and on a link from a search results page it contains the search itself: `pp=ygUBdA%3D%3D` decodes to field 89 = `"t"`. Copy and share such a link and the person you send it to can read what you searched for. The new *Clean YouTube links* switch (*Links & Privacy*, on by default) removes `pp`, plus `si` (it ties a shared link to the account that shared it) and `feature` (where the click came from). None of the three changes what plays. Timestamps (`t`), playlists (`list`, `index`), highlighted comments (`lc`) and `ab_channel` (ad blockers allow-list channels with it) are kept.
 - **Both ways of opening a video are covered.** A left click goes through YouTube's own router, which never looks at the link: it writes the address from its own data with `history.pushState`, so the suite cleans the address there. Hover, *Copy link address*, middle-click and drag use the link itself, so the suite cleans each link as YouTube writes it, and once more when you reach for it.
 
-Each part has a check in [`tests/harness.js`](./tests/harness.js) (checks 39–41): 41/41 pass on 4.3.0, and 4.2.0 fails all 3 new ones.
+Each part has a check in [`tests/harness.js`](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/tests/harness.js) (checks 39–41): 41/41 pass on 4.3.0, and 4.2.0 fails all 3 new ones.
 
 ## What changed in 4.2.0
 
@@ -125,7 +127,7 @@ Each part has a check in [`tests/harness.js`](./tests/harness.js) (checks 39–4
 - **Papyrus is off by default.** Your saved settings get a one-time reset of Papyrus and focus mode, because a saved config stores the old defaults as if you had chosen them. Turn either back on with `Alt+P` / `Alt+F` and it stays on.
 - **Broken icons on Google Maps** came from 3.7.0, which put Papyrus on every Google page, including Maps' icon font. Since 4.1.0 the suite doesn't touch Maps' fonts. If icons still break on 4.2.0, please report it.
 
-Each of these has a check in [`tests/harness.js`](./tests/harness.js): 38/38 pass on 4.2.0. The 9 new checks fail on 4.1.0, except the Maps one, which already passed there (it fails on 3.7.0).
+Each of these has a check in [`tests/harness.js`](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/tests/harness.js): 38/38 pass on 4.2.0. The 9 new checks fail on 4.1.0, except the Maps one, which already passed there (it fails on 3.7.0).
 
 ### Earlier: what changed in 4.1.0
 
@@ -160,4 +162,4 @@ Built on work from the userscript community:
 - *YouTube NonStop*;
 - *AdsBypasser*.
 
-See [`CONTEXT.md`](./CONTEXT.md) for the architecture and the fragile parts.
+See [`CONTEXT.md`](https://github.com/achma-learning/userscripts/blob/main/google-privacy-youtube-suite/CONTEXT.md) for the architecture and the fragile parts.

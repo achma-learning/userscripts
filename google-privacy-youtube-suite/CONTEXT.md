@@ -7,7 +7,7 @@ _Last synced: 2026-12-26 (v4.4.1)_
   - On Google it removes click tracking (including the encrypted `/goto` links), cleans URLs, loads result pages one after another as you scroll and hides the sites you block.
   - On YouTube it skips ads, removes Shorts, replaces the home feed with a search box, skips sponsor segments, stops videos from playing on their own and strips tracking (`&pp=`, `&si=`, `&feature=`) from video links. The whole YouTube side can be switched off ("Enable on YouTube").
 - **Why it exists:** Google and YouTube are built to keep you clicking. This makes them usable for research and lectures. It started as a merge of several separate userscripts that fought each other when installed side by side.
-- **Who uses it:** Mostly the author, plus Greasy Fork installs (script 568928). Greasy Fork serves an older 3.x (3.4.0 when checked in 2026-12).
+- **Who uses it:** Mostly the author, plus Greasy Fork installs (script 568928). Greasy Fork syncs from this repo and serves 4.4.1 (checked 2026-12-26).
 - **Vibe:** Polished personal tool. Heavily commented, written defensively, no dependencies on purpose. One big file, because userscripts ship as one file anyway.
 
 ### Two version lines (read this first)
@@ -24,7 +24,17 @@ There is **no build, no install and no package manager**. It is one `.js` file.
 
 - **Setup once:** Install Tampermonkey or Violentmonkey in the browser.
 - **Run dev:** Paste the file into the userscript manager's editor, save, and reload google.com or youtube.com. Press `Alt+S` for the settings panel.
-- **Build / deploy:** Copy the file into the Greasy Fork editor for script 568928. `@downloadURL` / `@updateURL` point there, so users update from Greasy Fork, **not** from this repo.
+- **Build / deploy:** Greasy Fork (script 568928) syncs this file from GitHub. The author set that up on 2026-12-26. Users update from Greasy Fork (`@downloadURL` / `@updateURL` point there). So **treat a merge to `main` as a release**:
+  - Test on real Google and YouTube *before* merging: paste the branch's file into the userscript manager. There is no manual step left after the merge to catch a mistake.
+  - Bump `@version`. Userscript managers only update when it goes up.
+  - Don't rename or move the file. The sync reads it at its path, so releases would stop. If it must move, change the sync address on Greasy Fork too.
+  - To check a release, compare the version here with `main`:
+
+    ```bash
+    curl -sSL "https://update.greasyfork.org/scripts/568928/Google%20Privacy%20%20YouTube%20Enhancement%20Suite.meta.js" | grep @version
+    ```
+
+    Greasy Fork rewrites the spacing of the `@downloadURL` / `@updateURL` lines. The rest of the file should be identical.
 - **Required env vars:** none. No secrets, no API keys.
 
 ### How to test a change
@@ -66,7 +76,7 @@ How the harness works:
 ## 4. Code Map
 
 - `Google Privacy & YouTube Enhancement Suite.js` — **the entire project.** The header comment (from line 217) has the module list and the full changelog. Read it before the code.
-- `README.md` — the user-facing feature guide, defaults and shortcuts.
+- `README.md` — the user-facing feature guide, defaults and shortcuts. Greasy Fork can sync it as the script's additional info, so its links must be full `https://` addresses: relative ones break there.
 - `tests/harness.js` — the test harness (§2).
 - `../index.html` — the repo's "Userscript Hub" page. Its entry for script ID 568928 is mislabelled "Don't Track Me Google". The ID is this suite (see `@downloadURL`).
 
@@ -227,10 +237,9 @@ The function is **stringified and run in the page** (`')(' + getRealLinkFromGoog
 - **Earlier:** v4.1.0 (commit `5757ed9`) fixed 3.7.0's bugs, resolved `/goto` links and added ideas from issue #22's references. The age bypass stays removed, as issue #22 asked.
 - **Next up:**
   1. Check endless scroll, the YouTube switches, the link cleaner and the region override on the live sites (the harness uses stubs).
-  2. Publish 4.4.1 to Greasy Fork (script 568928).
-  3. Decide which 4.0.0 features to port onto this line (§1), one at a time, each with a harness check.
-  4. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube thumbnails (not started).
-  5. Fix the `index.html` label for 568928.
+  2. Decide which 4.0.0 features to port onto this line (§1), one at a time, each with a harness check.
+  3. Issue #3: zoom to 25% and macOS-dock-style hover zoom on YouTube thumbnails (not started).
+  4. Fix the `index.html` label for 568928.
 
 ## 8. Update Protocol (Verbatim)
 
