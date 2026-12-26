@@ -76,7 +76,7 @@ How the harness works:
 ## 4. Code Map
 
 - `Google Privacy & YouTube Enhancement Suite.js` — **the entire project.** The header comment (from line 217) has the module list and the full changelog. Read it before the code.
-- `README.md` — the user-facing feature guide, defaults and shortcuts.
+- `README.md` — the user-facing feature guide, defaults and shortcuts. Greasy Fork can sync it as the script's additional info, so its links must be full `https://` addresses: relative ones break there.
 - `tests/harness.js` — the test harness (§2).
 - `../index.html` — the repo's "Userscript Hub" page. Its entry for script ID 568928 is mislabelled "Don't Track Me Google". The ID is this suite (see `@downloadURL`).
 
